@@ -1,0 +1,23 @@
+# Worker Execution Engine
+
+## Overview
+The worker runs as an independent Linux process and communicates exclusively with the coordinator over TCP. It does not connect directly to Oracle Database. Each worker executes one job at a time, while concurrent execution across the cluster comes from multiple independent worker processes.
+
+## Worker Lifecycle
+1. Connect to the coordinator at `host:port`.
+2. Send a `REGISTER` request with `worker_id` and `hostname`.
+3. Store the returned `session_id` in `WorkerSession`.
+4. Periodically request jobs using `REQUEST_JOB` with `worker_id` and `session_id`.
+5. When `ASSIGN_JOB` is received:
+   - Launch a separate child process via `executor_start`.
+   - Monitor child execution non-blockingly via `executor_poll` and `waitpid(pid, &status, WNOHANG)`.
+   - Continue sending heartbeats via `heartbeat_send` every `HEARTBEAT_INTERVAL_SEC` (3 seconds).
+   - Enforce execution timeout (`timeout_sec`) using `CLOCK_MONOTONIC`, calling `executor_cancel` and `executor_destroy` if exceeded or cancelled.
+6. Report completion (`JOB_COMPLETE`) or failure (`JOB_FAILED`) to the coordinator.
+7. Request the next job and repeat until shutdown.
+
+If `heartbeat_send` or a coordinator response returns `LQ_ERR_STALE`, the worker must stop its current execution, clean up the child process, and never reuse the invalidated session ID.
+
+## Child Process Execution and IPC
+- Parent process: creates a pipe via `pipe()`, forks a child via `fork()`, closes the unused write end, reads child output non-blockingly, polls with `waitpid(..., WNOHANG)`, tracks timeouts with `CLOCK_MONOTONIC`, and reaps exited children to prevent zombies.
+- Child process: closes the unused read end, runs the allowlisted task, writes the serialized result to the pipe, closes the write end, and exits with an appropriate status code.

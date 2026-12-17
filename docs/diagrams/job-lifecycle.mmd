@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> PENDING: Client submits job
+    PENDING --> RUNNING: Scheduler assigns job (lease granted)
+    RUNNING --> COMPLETED: Worker finishes successfully
+    RUNNING --> RETRY_WAIT: Worker dead / Lease expired (retry_count < max_retries)
+    RETRY_WAIT --> PENDING: Backoff elapsed
+    RUNNING --> FAILED: Worker dead / Lease expired (retry_count >= max_retries)
+    COMPLETED --> [*]
+    FAILED --> [*]

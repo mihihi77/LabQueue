@@ -4,6 +4,27 @@ The coordinator owns the database connection. Workers and clients use the coordi
 
 **Phase 1 evidence.** The C probe returned 1 and exited with status 0. Oracle reported all seven application indexes as VALID. A single-session SQL test rejected a second running attempt for the same job, rejected a second running attempt for the same worker and allowed a retry after expiration. The test rolled back its rows. The scheduling and recovery transactions below describe the implementation plan. Concurrent execution and crash recovery still require integration tests.
 
+## Phase 2 | Build and isolated Oracle tests
+
+The public interfaces are unchanged. The coordinator calls scheduler_claim_job in src/coordinator/scheduler.c. Its private database helper owns the mutex, driver calls and transaction. Use a single Db instance per coordinator. Stop and join all users before calling db_close. If a commit or rollback fails, stop using that instance, reconnect and reconcile state. Do not blindly replay a submission after a lost acknowledgement.
+
+The C layer checks byte capacities and numeric bounds. Member 3 validates task semantics before submission. Use retries 0–10 and execution timeouts 1–300 seconds. Pass explicit page limits 1–20 and offsets 0–1000000. Workers sort by worker_id. Read calls return caller-owned copies. WorkerInfo never contains the session ID. Older attempts remain in Oracle. An OFFLINE worker can rotate its session only after the active attempt is resolved.
+
+From the repository root on Ubuntu, with the Phase 1 client and ODPI-C already installed:
+
+```bash
+bash tests/unit/run_database.sh --build-only
+bash tests/unit/run_database.sh --local-test
+```
+
+The second command is for the private lab VM only. It requires Bash, OpenSSL, sudo access to Docker, the running labqueue-oracle container, a published IPv4 port 1521, FREEPDB1 and local SQL*Plus OS authentication in the container. The runner uses local SYSDBA only to create a randomly named LQ_TEST_ account with CREATE SESSION, CREATE TABLE and 32 MB quota. It reconnects as that account before executing the two existing SQL scripts. The password exists only for the runner. No tables are dropped. Each run retains its test schema and prints the name for inspection. Ask the lab owner to remove only those disposable accounts after review. Avoid repeated runs without cleanup.
+
+For an existing isolated empty test schema whose name starts with LQ_TEST_, initialize the tables and indexes once, export the three DB variables and LD_LIBRARY_PATH, build with --build-only and run ./bin/test_database. Never point the tests at a shared database.
+
+The test covers empty pages, bad input, registration conflicts, heartbeat checks, FIFO ordering, stale completion, reconnect persistence, retry exhaustion, competing threads and lease expiration. The final stages deliberately wait about 20 seconds. Capture all seven PASS lines and the process exit status from the actual VM. These are expected outcomes pending an Oracle run.
+
+Phase 4 owns db_recover_expired and db_recover_on_startup. Their declarations remain available. The final timeout test deliberately leaves an expired assignment in the isolated schema. Integration with the full coordinator and recovery is outside this standalone build.
+
 ## Data model
 
 ![Oracle tables and relationships](diagrams/erd.png)
@@ -18,7 +39,7 @@ The coordinator owns the database connection. Workers and clients use the coordi
 
 Each attempt references one job through job_id and one worker through worker_id. Each parent can have zero or more attempts. The attempt retains the original session_id when the worker reconnects. A foreign key to the mutable current session would prevent that history from surviving session replacement.
 
-Generate identifiers with RAWTOHEX(SYS_GUID()) when creating jobs, sessions and attempts. Supply the IDs explicitly. The schema permits 36 characters for generated IDs and 63 for worker IDs. The coordinator validates JSON before storing it in the payload CLOB. Use bound parameters for data and Oracle time for lease comparisons.
+Generate identifiers with LOWER(RAWTOHEX(SYS_GUID())) when creating jobs, sessions and attempts. Supply the IDs explicitly. The schema permits 36 characters for generated IDs and 63 for worker IDs. The coordinator validates JSON before storing it in the payload CLOB. Use bound parameters for data and Oracle time for lease comparisons.
 
 ## Local setup
 
@@ -125,7 +146,7 @@ begin transaction
     verify current worker_id and session_id, heartbeat freshness and IDLE state
     find the first PENDING job ordered by created_at ASC, job_id ASC
     if none, roll back, unlock and return LQ_NO_JOB
-    generate an attempt_id and increment the job attempt count
+    use a fresh attempt_id and increment the job attempt count
     insert a RUNNING attempt with the new count, session and initial lease
     change the job from PENDING to RUNNING and the worker from IDLE to BUSY
     verify each expected row change

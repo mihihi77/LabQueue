@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant W as Worker
+    participant C as Coordinator (Monitor)
+    participant R as Recovery
+    participant DB as Database / Scheduler
+
+    W--xC: Heartbeat stops (Worker crashed)
+    C->>C: monitor_check_timeouts(now)
+    Note over C: now - last_seen > heartbeat_timeout_sec
+    C->>R: on_worker_timeout(worker_id, last_seen)
+    R->>DB: Get RUNNING jobs of worker_id
+    loop For each job
+        alt retry_count < max_retries
+            R->>R: compute_backoff_sec(retry_count)
+            R->>DB: Update status=PENDING, retry_count+1, next_run_at
+            R->>DB: scheduler.enqueue(job)
+        else retry_count >= max_retries
+            R->>DB: Update status=FAILED
+        end
+    end

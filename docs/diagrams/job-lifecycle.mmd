@@ -1,0 +1,8 @@
+stateDiagram-v2
+    [*] --> PENDING: Client submits job
+    PENDING --> RUNNING: Scheduler assigns job
+    RUNNING --> COMPLETED: Worker finishes successfully
+    RUNNING --> PENDING: Worker dead / Failure (retry available)
+    RUNNING --> FAILED: Worker dead / Failure (retry limit reached)
+    COMPLETED --> [*]
+    FAILED --> [*]

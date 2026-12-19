@@ -1,0 +1,47 @@
+@startuml
+hide circle
+skinparam linetype ortho
+left to right direction
+entity JOBS {
+  * job_id : VARCHAR2(36) <<PK>>
+  --
+  * job_type : VARCHAR2(31)
+    payload : CLOB
+  * status : VARCHAR2(16)
+  * attempts : NUMBER(10)
+  * max_retries : NUMBER(10)
+  * timeout_sec : NUMBER(10)
+  * created_at : TIMESTAMP WITH TIME ZONE
+    completed_at : TIMESTAMP WITH TIME ZONE
+    result : CLOB
+    error_message : VARCHAR2(255)
+}
+entity JOB_ATTEMPTS {
+  * attempt_id : VARCHAR2(36) <<PK>>
+  --
+  * job_id : VARCHAR2(36) <<FK>>
+  * worker_id : VARCHAR2(63) <<FK>>
+  * session_id : VARCHAR2(36)
+  * attempt_number : NUMBER(10)
+  * status : VARCHAR2(16)
+  * started_at : TIMESTAMP WITH TIME ZONE
+  * lease_expires_at : TIMESTAMP WITH TIME ZONE
+    finished_at : TIMESTAMP WITH TIME ZONE
+    error_message : VARCHAR2(255)
+}
+entity WORKERS {
+  * worker_id : VARCHAR2(63) <<PK>>
+  --
+  * session_id : VARCHAR2(36) <<UK>>
+  * hostname : VARCHAR2(255)
+  * status : VARCHAR2(16)
+  * last_heartbeat : TIMESTAMP WITH TIME ZONE
+  * registered_at : TIMESTAMP WITH TIME ZONE
+}
+JOBS ||--o{ JOB_ATTEMPTS
+JOB_ATTEMPTS }o--|| WORKERS
+note bottom of JOB_ATTEMPTS
+  UNIQUE (job_id, attempt_number)
+  At most one RUNNING attempt per job and per worker.
+end note
+@enduml

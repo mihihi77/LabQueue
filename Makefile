@@ -1,3 +1,7 @@
+#
+# Builds LabQueue binaries and provides header, unit, and integration checks.
+#
+
 CC ?= cc
 CFLAGS ?= -std=c17 -Wall -Wextra -Wpedantic -g
 PKG_CONFIG ?= pkg-config
@@ -9,6 +13,7 @@ ODPI_LIBS ?= -lodpic
 PROJECT_CPPFLAGS := -Iinclude -D_POSIX_C_SOURCE=200809L
 THREAD_FLAGS := -pthread
 PUBLIC_HEADERS := $(sort $(wildcard include/*.h))
+COMMON_HEADERS := src/common/network_internal.h
 COMMON_SOURCES := src/common/network.c src/common/protocol.c $(wildcard src/common/logger.c)
 TASK_SOURCES := src/tasks/tasks.c src/tasks/prime.c src/tasks/sleep.c src/tasks/fail.c
 COORDINATOR_SOURCES := src/coordinator/main.c src/coordinator/server.c \
@@ -18,7 +23,7 @@ WORKER_SOURCES := src/worker/main.c src/worker/executor.c src/worker/heartbeat.c
     $(COMMON_SOURCES) $(TASK_SOURCES)
 CLIENT_SOURCES := src/client/main.c $(COMMON_SOURCES) $(TASK_SOURCES)
 
-UNIT_TESTS ?=
+UNIT_TESTS ?= bin/test_network bin/test_protocol
 INTEGRATION_RUNNER ?= tests/integration/run.sh
 
 .PHONY: all coordinator worker client poc-oracle poc-executor check-headers test test-integration clean
@@ -31,13 +36,13 @@ client: bin/client
 poc-oracle: bin/test_oracle
 poc-executor: bin/test_executor
 
-bin/coordinator: $(COORDINATOR_SOURCES) $(PUBLIC_HEADERS) | bin
+bin/coordinator: $(COORDINATOR_SOURCES) $(PUBLIC_HEADERS) $(COMMON_HEADERS) | bin
 	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(ODPI_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) $(COORDINATOR_SOURCES) -o $@ $(CJSON_LIBS) $(ODPI_LIBS) $(LDLIBS)
 
-bin/worker: $(WORKER_SOURCES) $(PUBLIC_HEADERS) | bin
+bin/worker: $(WORKER_SOURCES) $(PUBLIC_HEADERS) $(COMMON_HEADERS) | bin
 	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) $(WORKER_SOURCES) -o $@ $(CJSON_LIBS) $(LDLIBS)
 
-bin/client: $(CLIENT_SOURCES) $(PUBLIC_HEADERS) | bin
+bin/client: $(CLIENT_SOURCES) $(PUBLIC_HEADERS) $(COMMON_HEADERS) | bin
 	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(LDFLAGS) $(CLIENT_SOURCES) -o $@ $(CJSON_LIBS) $(LDLIBS)
 
 bin/test_oracle: tests/poc/test_oracle.c | bin
@@ -45,6 +50,14 @@ bin/test_oracle: tests/poc/test_oracle.c | bin
 
 bin/test_executor: tests/poc/test_executor.c | bin
 	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $< -o $@ $(LDLIBS)
+
+bin/test_network: tests/unit/test_network.c src/common/network.c \
+    include/network.h include/config.h include/models.h $(COMMON_HEADERS) | bin
+	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) $(filter %.c,$^) -o $@ $(CJSON_LIBS) $(LDLIBS)
+
+bin/test_protocol: tests/unit/test_protocol.c src/common/network.c src/common/protocol.c \
+    include/network.h include/protocol.h include/config.h include/models.h $(COMMON_HEADERS) | bin
+	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) -Wl,--wrap=net_connect_until $(filter %.c,$^) -o $@ $(CJSON_LIBS) $(LDLIBS)
 
 bin:
 	mkdir -p $@

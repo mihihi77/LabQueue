@@ -1,3 +1,7 @@
+<!--
+Reference for LabQueue message framing, schemas, and RPC outcomes.
+-->
+
 # LabQueue TCP/JSON protocol
 
 See §5 of the [project specification](../PROJECT_SPEC.md#5-tcpjson-protocol) for the full wire contract and examples.
@@ -6,7 +10,7 @@ See §5 of the [project specification](../PROJECT_SPEC.md#5-tcpjson-protocol) fo
 
 An RPC uses one TCP connection for one request and one response. Each message is a compact UTF-8 JSON object followed by LF. The body limit is 65,536 bytes, excluding the LF. A newline inside a string must be escaped. Close the connection after the response.
 
-Handle partial sends and receives and retry interrupted operations within the deadline. Aim for a monotonic two-second end-to-end socket deadline on localhost or a numeric lab IP. DNS resolution may take additional time. Bound the reads and writes on accepted sockets and suppress SIGPIPE on send. Dispatch one request at most per connection. Coalesced extra frames are invalid.
+Handle partial sends and receives and retry interrupted operations within the deadline. The RPC shares a monotonic two-second deadline across connect, send, and receive. A synchronous DNS lookup may exceed that time. Use a numeric lab IP for deadline-sensitive tests. Bound the reads and writes on accepted sockets and suppress SIGPIPE on send. Dispatch one request at most per connection. Coalesced extra frames are invalid.
 
 Reject duplicate keys, wrong types, unknown request fields, out-of-range or non-integral numbers where integers are required, embedded NUL bytes or NUL escapes, and trailing non-JSON data. Field names and message types are case-sensitive. Use a valid request ID for an error when one can be identified. Otherwise send an error with a null request ID if safe, or close.
 
@@ -40,6 +44,6 @@ IDs, `hostname`, and `job_type` are strings. CLI defaults are encoded as fields 
 
 An `ERROR` response carries an integer `code` and a descriptive `message`. Use `-1` for invalid input, `-3` for a database error, `-4` for an unknown job, `-5` for a stale session or attempt, `-7` for an internal failure, and `-8` for an active duplicate registration or busy-worker claim.
 
-`protocol_rpc` owns and closes its connection. It returns `LQ_OK` for a well-formed correlated reply, including `ERROR` or `NO_JOB` where applicable. The caller owns that JSON object and deletes it with `cJSON_Delete`. On failure, the response output is null. The caller checks the expected response shape and maps server errors. Transport failures and invalid responses use `LQ_ERR_NETWORK`, and a socket deadline uses `LQ_ERR_TIMEOUT`.
+`protocol_rpc` owns and closes its connection. It verifies the reply schema for the original request and requires an exact request ID match. It returns `LQ_OK` for a well-formed correlated reply, including `ERROR` or `NO_JOB` where applicable. The caller owns that JSON object, maps server errors, and deletes the object with `cJSON_Delete`. On failure, the response output is null. Transport failures and invalid responses use `LQ_ERR_NETWORK`, and a socket deadline uses `LQ_ERR_TIMEOUT`.
 
 A request ID correlates a reply. If a submit response is lost, report that the outcome is unknown and let the user inspect the queue before trying again. On an ambiguous worker RPC or a stale session or attempt response, stop heartbeats, cancel and reap any active child, and exit. The coordinator will recover unfinished work when the session or attempt expires.

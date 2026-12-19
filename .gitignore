@@ -1,3 +1,7 @@
+#
+# Keeps local credentials, IDE settings, and generated artifacts out of Git.
+#
+
 /.idea/
 /bin/
 /build/

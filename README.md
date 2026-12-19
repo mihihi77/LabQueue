@@ -1,10 +1,14 @@
+<!--
+Starting point for setting up, building, and running LabQueue.
+-->
+
 # LabQueue
 
 LabQueue is a C17 distributed job queue for Linux. A coordinator stores jobs and attempt history in Oracle. Workers pull jobs, execute predefined tasks in child processes, and report results over TCP. The client submits jobs and queries job and worker status.
 
 ## Development setup
 
-The project is in the shared-contract and build setup phase. The three application binaries require the module sources from the team branches. See the [project specification](PROJECT_SPEC.md), [architecture](docs/architecture.md), and [protocol](docs/protocol.md).
+The shared contracts, TCP transport, and RPC validation are in place. The three application binaries require the remaining module sources. See the [project specification](PROJECT_SPEC.md), [architecture](docs/architecture.md), and [protocol](docs/protocol.md).
 
 - Use a C17 compiler, GNU Make, and cJSON development headers and library. The Makefile uses `pkg-config libcjson` when available. Set `CJSON_CFLAGS` and `CJSON_LIBS` for a custom installation.
 - The coordinator and Oracle PoC additionally need ODPI-C and Oracle Instant Client. Set `ODPI_CFLAGS` and `ODPI_LIBS` if ODPI-C is outside the compiler's search paths. The worker, client, and executor PoC build independently of Oracle.
@@ -18,7 +22,7 @@ The project is in the shared-contract and build setup phase. The three applicati
 | `make poc-executor` | Member 3's `tests/poc/test_executor.c`. Run `./bin/test_executor` to execute the proof of concept. |
 | `make poc-oracle` | Member 2's `tests/poc/test_oracle.c` and ODPI-C. Run `./bin/test_oracle` with the Oracle environment configured. |
 | `make coordinator`, `make worker`, `make client` | The corresponding sources and their dependencies. `make all` builds all three binaries. |
-| `make test` | Built unit tests registered in the Makefile. |
+| `make test` | Builds and runs the socket transport and RPC tests with cJSON. Oracle is unnecessary for these tests. |
 | `make test-integration` | All three binaries, the SQL scripts, an initialized dedicated test schema, the Oracle environment, and Member 5's executable integration runner. Set `INTEGRATION_RUNNER` if the runner uses a different path. |
 | `make clean` | Removes the generated `bin/` and `build/` directories. |
 

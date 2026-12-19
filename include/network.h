@@ -1,3 +1,7 @@
+/*
+ * Public socket and JSON frame operations used by the shared transport.
+ */
+
 #ifndef LABQUEUE_NETWORK_H
 #define LABQUEUE_NETWORK_H
 

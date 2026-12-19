@@ -1,3 +1,7 @@
+/*
+ * Shared status codes and data structures used across the application.
+ */
+
 #ifndef LABQUEUE_MODELS_H
 #define LABQUEUE_MODELS_H
 

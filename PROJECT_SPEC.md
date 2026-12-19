@@ -1,3 +1,7 @@
+<!--
+Project-wide implementation contract, module ownership, and phase deadlines.
+-->
+
 # LabQueue — Project Specification and Implementation Contract
 
 **Full project title:** Fault-Tolerant Distributed Job Queue for Lab Workers  

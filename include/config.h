@@ -1,3 +1,7 @@
+/*
+ * Shared defaults and upper bounds for networking, scheduling, and jobs.
+ */
+
 #ifndef LABQUEUE_CONFIG_H
 #define LABQUEUE_CONFIG_H
 

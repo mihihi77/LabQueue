@@ -1,3 +1,7 @@
+/*
+ * Public entry point for the coordinator listener and its handlers.
+ */
+
 #ifndef LABQUEUE_SERVER_H
 #define LABQUEUE_SERVER_H
 

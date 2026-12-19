@@ -1,3 +1,7 @@
+/*
+ * Public API for wire-message validation and one-request TCP exchanges.
+ */
+
 #ifndef LABQUEUE_PROTOCOL_H
 #define LABQUEUE_PROTOCOL_H
 

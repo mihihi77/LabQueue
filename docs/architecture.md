@@ -1,3 +1,7 @@
+<!--
+Describes the coordinator lifecycle, component boundaries, and state ownership.
+-->
+
 # LabQueue architecture
 
 This document describes the planned integrated system. The [project specification](../PROJECT_SPEC.md) defines the module interfaces, file ownership, and phase exit criteria.

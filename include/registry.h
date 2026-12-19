@@ -1,3 +1,7 @@
+/*
+ * Coordinator interface for registering a worker through the database layer.
+ */
+
 #ifndef LABQUEUE_REGISTRY_H
 #define LABQUEUE_REGISTRY_H
 

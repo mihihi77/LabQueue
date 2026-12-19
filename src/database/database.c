@@ -476,3 +476,118 @@ LqStatus db_fail_job(Db *db, const WorkerSession *s, const char *jid,
 {
     return report(db,s,jid,aid,error,false);
 }
+
+/* The mutex is held from before Oracle samples its clock until leave().
+ * An attempt may outlive a worker session. Never evict its replacement. */
+static const char recovery_sql[] =
+    "DECLARE "
+    "  t TIMESTAMP WITH TIME ZONE := SYSTIMESTAMP; "
+    "  restarting NUMBER := :restart_flag; "
+    "  cutoff TIMESTAMP WITH TIME ZONE := t - NUMTODSINTERVAL(:ttl,'SECOND'); "
+    "  nw NUMBER := 0; nr NUMBER := 0; nf NUMBER := 0; ni NUMBER := 0; "
+    "  reason VARCHAR2(100); "
+    "  PROCEDURE settle(p_job jobs.job_id%TYPE, p_reason VARCHAR2) IS "
+    "  BEGIN "
+    "    UPDATE jobs SET status='PENDING', completed_at=NULL, error_message=p_reason "
+    "    WHERE job_id=p_job AND status='RUNNING' AND attempts < 1+max_retries; "
+    "    IF SQL%ROWCOUNT=1 THEN nr:=nr+1; RETURN; END IF; "
+    "    UPDATE jobs SET status='FAILED', completed_at=t, error_message=p_reason "
+    "    WHERE job_id=p_job AND status='RUNNING' AND attempts >= 1+max_retries; "
+    "    IF SQL%ROWCOUNT=1 THEN nf:=nf+1; ELSE ni:=ni+1; END IF; "
+    "  END settle; "
+    "BEGIN "
+    "  FOR r IN (SELECT a.attempt_id,a.job_id,a.worker_id,a.session_id, "
+    "                   w.session_id AS current_sid,w.status AS worker_state, "
+    "                   a.lease_expires_at "
+    "            FROM job_attempts a LEFT JOIN workers w ON w.worker_id=a.worker_id "
+    "            WHERE a.status='RUNNING' AND (restarting=1 OR a.lease_expires_at<=t "
+    "            OR w.worker_id IS NULL OR w.status<>'BUSY' OR w.session_id<>a.session_id "
+    "            OR w.last_heartbeat<=cutoff)) LOOP "
+    "    IF r.current_sid IS NULL OR r.current_sid<>r.session_id OR r.worker_state<>'BUSY' THEN "
+    "      ni:=ni+1; reason:='inconsistent worker session'; "
+    "    ELSIF restarting=1 THEN reason:='coordinator restarted'; "
+    "    ELSIF r.lease_expires_at<=t THEN reason:='assignment lease expired'; "
+    "    ELSE reason:='worker heartbeat expired'; END IF; "
+    "    UPDATE workers SET status='OFFLINE' WHERE worker_id=r.worker_id "
+    "      AND session_id=r.session_id AND status<>'OFFLINE'; "
+    "    nw:=nw+SQL%ROWCOUNT; "
+    "    UPDATE job_attempts SET status='EXPIRED',finished_at=t,error_message=reason "
+    "      WHERE attempt_id=r.attempt_id AND status='RUNNING'; "
+    "    IF SQL%ROWCOUNT<>1 THEN raise_application_error(-20054,'attempt changed'); END IF; "
+    "    settle(r.job_id,reason); "
+    "  END LOOP; "
+    "  UPDATE workers SET status='OFFLINE' WHERE status<>'OFFLINE' "
+    "    AND (restarting=1 OR last_heartbeat<=cutoff); "
+    "  nw:=nw+SQL%ROWCOUNT; "
+    "  IF restarting=1 THEN "
+    "    FOR j IN (SELECT job_id FROM jobs WHERE status='RUNNING') LOOP "
+    "      ni:=ni+1; settle(j.job_id,'restart without active attempt'); "
+    "    END LOOP; "
+    "  END IF; "
+    "  :offline_n:=nw; :retry_n:=nr; :failed_n:=nf; :issues_n:=ni; "
+    "END;";
+
+static LqStatus recover(Db *db, bool startup, RecoveryStats *out)
+{
+    if (!out) return LQ_ERR_INVALID;
+    *out = (RecoveryStats){0};
+    if (!db) return LQ_ERR_INVALID;
+    LqStatus rc = enter(db);
+    if (rc != LQ_OK) return rc;
+
+    dpiStmt *stmt = NULL;
+    const char *names[] = {"offline_n", "retry_n", "failed_n", "issues_n"};
+    dpiVar *vars[4] = {0};
+    dpiData *data[4] = {0};
+    size_t counts[4] = {0};
+    dpiData flag = {0}, timeout = {0};
+    dpiData_setInt64(&flag, startup ? 1 : 0);
+    dpiData_setInt64(&timeout, WORKER_TIMEOUT_SEC);
+    uint32_t columns = 0;
+    if (dpiConn_prepareStmt(db->connection, 0, recovery_sql, sizeof recovery_sql - 1,
+                            NULL, 0, &stmt) < 0 ||
+        dpiStmt_bindValueByName(stmt, "restart_flag", 12, DPI_NATIVE_TYPE_INT64, &flag) < 0 ||
+        dpiStmt_bindValueByName(stmt, "ttl", 3, DPI_NATIVE_TYPE_INT64, &timeout) < 0)
+        goto failure;
+    for (size_t i = 0; i < 4; ++i) {
+        if (dpiConn_newVar(db->connection, DPI_ORACLE_TYPE_NUMBER, DPI_NATIVE_TYPE_INT64,
+                           1, 0, 0, 0, NULL, &vars[i], &data[i]) < 0 ||
+            dpiStmt_bindByName(stmt, names[i], strlen(names[i]), vars[i]) < 0)
+            goto failure;
+    }
+    if (dpiStmt_execute(stmt, DPI_MODE_EXEC_DEFAULT, &columns) < 0) goto failure;
+    for (size_t i = 0; i < 4; ++i) {
+        if (data[i]->isNull || data[i]->value.asInt64 < 0 ||
+            (uint64_t)data[i]->value.asInt64 > SIZE_MAX) {
+            rc = LQ_ERR_DATABASE;
+            goto cleanup;
+        }
+        counts[i] = (size_t)data[i]->value.asInt64;
+    }
+    goto cleanup;
+failure:
+    driver_error(db);
+    rc = LQ_ERR_DATABASE;
+cleanup:
+    for (size_t i = 0; i < 4; ++i)
+        if (vars[i] && dpiVar_release(vars[i]) < 0) rc = LQ_ERR_DATABASE;
+    rc = leave(db, finish_query(stmt, rc), true);
+    if (rc == LQ_OK) {
+        out->workers_offline = counts[0];
+        out->jobs_requeued = counts[1];
+        out->jobs_failed = counts[2];
+        if (counts[3])
+            fprintf(stderr,"LabQueue: recovery observed %zu inconsistent rows\n", counts[3]);
+    }
+    return rc;
+}
+
+LqStatus db_recover_expired(Db *db, RecoveryStats *out)
+{
+    return recover(db, false, out);
+}
+
+LqStatus db_recover_on_startup(Db *db, RecoveryStats *out)
+{
+    return recover(db, true, out);
+}

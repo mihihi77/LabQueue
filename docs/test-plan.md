@@ -1,7 +1,6 @@
 # Test plan
 
-Defining the tests; Actual result, Status and Evidence stay empty until they are run.
-TC is acronym for TestCase
+Phase 1 defines the tests; Actual result, Status and Evidence stay empty until they are run.
 
 ## Environment and conventions
 
@@ -213,3 +212,28 @@ the 1 s job poll adds up to 1 s more (reassignment about 7 to 11 s).
 **Also check:** the killed worker's `sleep` child may keep running after `kill -9`;
 note it, since duplicate execution is allowed during recovery. Evidence is the
 coordinator log and JOB_ATTEMPTS history (attempt IDs, worker IDs, statuses).
+
+This is a planned Phase 4 experiment and does not need to run today.
+
+## Dependencies on other members
+
+- TC12, TC14, TC17 need raw message injection (nc or a small script); no member owns it yet.
+- Timing evidence needs timestamps in logs; the ER diagram has none on JOBS or JOB_ATTEMPTS (see benchmark plan).
+
+## Automation status (Phase 2)
+
+| Tests | Automated by | Status |
+|---|---|---|
+| CT01 to CT12 (client-only checks) | `tests/unit/*.c` (mock `protocol_rpc`) and `tests/test_client.sh` (mock TCP coordinator) | Run and passing against the mocks only |
+| TC01, TC02, TC03 | `tests/integration/it01_submit_and_complete.sh` | Prepared, not run |
+| TC04 | `it02_concurrent_workers.sh` | Prepared, not run |
+| TC05 | `it03_atomic_assignment.sh` | Prepared, not run |
+| TC08, TC09 (and E07) | `it04_worker_crash_recovery.sh` | Prepared, not run |
+| TC10 | `it05_retry_limit.sh` | Prepared, not run |
+| TC11, TC18 (child cleanup part) | `it06_execution_timeout.sh` | Prepared, not run |
+| TC13, TC16 | `it07_coordinator_restart.sh` | Prepared, not run |
+| Benchmarks E01 to E06 | `it08_performance.sh`, `summarize_benchmark.py` | Prepared, not run |
+| TC06, TC07, TC12, TC14 (coordinator side), TC15, TC17, TC18 (zombies, descriptors) | Manual procedures above; need raw message injection | Not automated |
+
+Passing mock-based tests says nothing about the real coordinator: no TC result above may
+be recorded as Pass until it has run against the real system.

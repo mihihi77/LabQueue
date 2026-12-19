@@ -6,7 +6,7 @@ Executable: `./bin/client`
 ./bin/client [global-options] <command> [command-options]
 ```
 
-The client talks to the coordinator ONLY through `protocol_rpc()`, one TCP
+The client talks to the coordinator only through `protocol_rpc()` (M1), one TCP
 connection per request/response. It never connects to Oracle Database.
 
 ## Global options
@@ -44,7 +44,7 @@ Global options go before the command; command options after it.
 | Code | Meaning |
 |---|---|
 | 0 | Command completed successfully |
-| 1 | Network, server or execution error |
+| 1 | Network, protocol or server error |
 | 2 | Invalid command-line arguments |
 
 Errors go to stderr; normal output goes to stdout.
@@ -61,25 +61,30 @@ Builds a `JobSpec` (`job_type = "prime_count"`, `payload = {"limit":1000000}`,
  "payload":{"limit":1000000},"max_retries":3,"timeout_sec":30}
 ```
 
-On `ACK` it prints the generated job ID (shown in full so it can be passed to `status`):
+On `ACK` it prints the complete generated job ID (never shortened, so it can be passed
+to `status`):
 
 ```
 Job submitted successfully.
 
-Job ID:       8a21f0c3...
+Job ID:       aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 Job type:     prime_count
 Status:       PENDING
-Max retries:  3
-Timeout:      30 seconds
 ```
 
 On `ERROR` it prints the message and exits 1. A submission is never retried
-automatically after an ambiguous network failure (it could create a duplicate job).
+automatically. If the network fails after the request may have been sent (connection
+lost, timeout, unreadable reply) the client says so and exits 1:
+
+```
+error: network error: coordinator at 127.0.0.1:8080 did not respond in time
+note: the submission outcome might be unknown. Check './bin/client jobs' before submitting again;
+the client never resubmits automatically.
+```
 
 ### 2. `submit sleep --seconds 20`
 
-Same flow with `job_type = "sleep"`, payload `{"seconds":20}`. Output uses the same
-layout as above.
+Same flow with `job_type = "sleep"`, payload `{"seconds":20}`; the output has the same three lines.
 
 ### 3. `submit fail --retries 2`
 
@@ -118,24 +123,26 @@ JOB ID       TYPE          STATUS       ATTEMPTS
 Showing 4 jobs.
 ```
 
-IDs are shortened to 8 characters plus `...` in lists only. When a full page is
-returned, a hint follows: `More jobs may exist. Use --offset 20.`
+IDs are shortened to 8 characters plus `...` in lists only (the shortening is visible,
+never silent). When a full page is returned, a hint follows:
+`More jobs may exist. Use --offset 20.` An empty result prints `No jobs found.`
 
 ### 6. `workers [--offset N] [--limit N]`
 
 ```
 WORKER ID    HOSTNAME     STATUS    CURRENT JOB
---------------------------------------------------
+------------------------------------------------
 worker-01    lab-pc-01    BUSY      94e12ab0...
 worker-02    lab-pc-02    IDLE      -
 worker-03    lab-pc-03    OFFLINE   -
---------------------------------------------------
-Online (this page): 2
-Offline (this page): 1
+------------------------------------------------
+Online on this page: 2
+Offline on this page: 1
 ```
 
-`BUSY` and `IDLE` count as online. The CURRENT JOB column shows a job only for BUSY workers; other states show `-`. The counts always say "(this page)" because the
-client only sees one page; they are never presented as totals.
+`BUSY` and `IDLE` count as online. The CURRENT JOB column shows a job only for BUSY workers; other states show `-`. The counts say "on this page" because the
+client only sees one page; they are never presented as totals. Worker session IDs are never
+displayed. An empty result prints `No workers found.`
 
 ## Validation and error handling
 
@@ -156,7 +163,8 @@ All checks below run before anything is sent, unless marked "server".
 | Coordinator unavailable | `error: network error: cannot reach coordinator at HOST:PORT` (or `did not respond in time`) | 1 |
 | Unknown job ID (server) | `error: job not found: <id>` | 1 |
 | Other `ERROR` reply (server) | `error: coordinator returned error (code N): <message>` | 1 |
-| Malformed server response (bad JSON, missing fields, wrong type, mismatched `request_id`) | `error: protocol error: ...`, no crash | 1 |
+| Malformed server response (bad JSON, missing or mistyped fields, unknown status string, missing `count`, wrong type, mismatched `request_id`) | `error: protocol error: ...`, nothing printed, no crash | 1 |
+| Identifier, job type or result too long for the shared buffers | Treated as a malformed response; never silently truncated | 1 |
 
 Field checks use `task_validate()` (M3) for the authoritative job-parameter rules,
 so the CLI and the worker never disagree. Text from the server is printed with
@@ -186,3 +194,28 @@ States are upper case strings; `last_heartbeat` is Unix seconds.
 - `--help` also works after a command (`./bin/client jobs --help`).
 - Request IDs look like `req-<pid>-<counter>`.
 - If the coordinator replies `ERROR` without a valid LqStatus code, the client treats it as `LQ_ERR_INTERNAL`.
+
+## Reply layout the client expects (assumed, M1 to confirm)
+
+```
+SUBMIT_JOB    ACK {"job_id": "..."}
+GET_STATUS    ACK {"job": {"job_id","job_type","status","worker_id","attempts","max_retries","result","error"}}
+              (the same fields directly in the ACK are also accepted)
+LIST_JOBS     ACK {"jobs": [{"job_id","job_type","status","attempts"}, ...], "count": N}
+LIST_WORKERS  ACK {"workers": [{"worker_id","hostname","status","current_job_id"}, ...], "count": N}
+any failure   ERROR {"code": <LqStatus, negative>, "message": "..."}
+```
+
+`count` must be present (Phase 2: "parse jobs[] and count"). It is taken as the number of
+entries on this page; if it differs from the array length the client prints a warning to
+stderr and shows the entries it received.
+
+## Open questions for the team
+
+1. The GET_STATUS, LIST_JOBS and LIST_WORKERS reply layouts are not in the shared
+   contract (M1 to confirm: field names, whether the job is nested, page totals).
+2. Sleep payload key (`seconds`) and the allowed range come from M3's job spec.
+3. Lists shorten IDs, but `status` needs the full ID. Proposal: add `jobs --full-ids`.
+4. Phase 2 shows a three-line submit output; Max retries and Timeout are no longer printed
+   (the Phase 1 example had them). Confirm which one the team wants.
+5. `MAX_PAGE_SIZE` (20) is used as the upper bound for `--limit`.

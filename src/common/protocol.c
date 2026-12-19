@@ -3,7 +3,7 @@
  * Checks the reply schema and request ID within one monotonic RPC deadline.
  */
 
-#include "protocol.h"
+#include "protocol_internal.h"
 
 #include <errno.h>
 #include <math.h>
@@ -102,6 +102,23 @@ static bool valid_request_id(const cJSON *value)
         }
     }
     return true;
+}
+
+const char *protocol_request_id(const cJSON *message)
+{
+    if (!cJSON_IsObject(message)) {
+        return NULL;
+    }
+    const cJSON *id = NULL;
+    for (const cJSON *field = message->child; field != NULL; field = field->next) {
+        if (field->string != NULL && strcmp(field->string, "request_id") == 0) {
+            if (id != NULL) {
+                return NULL;
+            }
+            id = field;
+        }
+    }
+    return valid_request_id(id) ? id->valuestring : NULL;
 }
 
 static bool valid_opaque_id(const cJSON *value)

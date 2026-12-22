@@ -72,6 +72,10 @@ int main(int argc, char **argv)
         db_close(db);
         return fail("startup recovery", status);
     }
+    if (recovered.workers_offline || recovered.jobs_requeued || recovered.jobs_failed) {
+        fprintf(stderr, "coordinator: startup recovery workers_offline=%zu jobs_requeued=%zu jobs_failed=%zu\n",
+                recovered.workers_offline, recovered.jobs_requeued, recovered.jobs_failed);
+    }
     Monitor *monitor = NULL;
     status = monitor_start(db, &monitor);
     if (status != LQ_OK) {

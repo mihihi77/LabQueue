@@ -169,6 +169,17 @@ def main(executable):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
+    for connect_string, diagnostic in (
+        ("mock-recovery-error", b"startup recovery failed (status -3)"),
+        ("mock-monitor-error", b"starting the monitor failed (status -7)"),
+    ):
+        result = subprocess.run(
+            [executable, "--port", str(port)],
+            env={**env, "DB_CONNECT_STRING": connect_string},
+            capture_output=True,
+            timeout=5,
+        )
+        assert result.returncode == 1 and diagnostic in result.stderr, result
     with tempfile.TemporaryFile(mode="w+b") as logs:
         with subprocess.Popen([executable, "--port", str(port)], env=env, stderr=logs) as proc:
             try:

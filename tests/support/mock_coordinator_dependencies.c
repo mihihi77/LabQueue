@@ -8,13 +8,18 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "coordinator_contracts/database.h"
+#include "database.h"
 #include "coordinator_contracts/monitor.h"
 #include "coordinator_contracts/recovery.h"
-#include "coordinator_contracts/scheduler.h"
 #include "coordinator_contracts/tasks.h"
+#include "scheduler.h"
 
-struct Db { bool recovered; bool monitoring; };
+struct Db {
+    bool recovered;
+    bool monitoring;
+    bool fail_recovery;
+    bool fail_monitor;
+};
 struct Monitor { Db *db; };
 
 static Db mock_db;
@@ -26,6 +31,8 @@ static const char session_id[] = "cccccccccccccccccccccccccccccccc";
 LqStatus db_open(Db **out, const DbConfig *config)
 {
     assert(config->username != NULL && config->password != NULL && config->connect_string != NULL);
+    mock_db.fail_recovery = strcmp(config->connect_string, "mock-recovery-error") == 0;
+    mock_db.fail_monitor = strcmp(config->connect_string, "mock-monitor-error") == 0;
     *out = &mock_db;
     return LQ_OK;
 }
@@ -39,6 +46,9 @@ LqStatus recovery_on_startup(Db *db, RecoveryStats *out)
 {
     assert(!db->monitoring);
     *out = (RecoveryStats){0};
+    if (db->fail_recovery) {
+        return LQ_ERR_DATABASE;
+    }
     db->recovered = true;
     return LQ_OK;
 }
@@ -46,6 +56,10 @@ LqStatus recovery_on_startup(Db *db, RecoveryStats *out)
 LqStatus monitor_start(Db *db, Monitor **out)
 {
     assert(db->recovered && !db->monitoring);
+    if (db->fail_monitor) {
+        *out = NULL;
+        return LQ_ERR_INTERNAL;
+    }
     db->monitoring = true;
     mock_monitor.db = db;
     *out = &mock_monitor;

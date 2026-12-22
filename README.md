@@ -24,7 +24,7 @@ The coordinator, TCP transport, and RPC validation are testable with scripted de
 | `make coordinator`, `make worker`, `make client` | The corresponding sources and their dependencies. `make all` builds all three binaries. |
 | `make test` | Builds and runs transport, RPC, and coordinator mock tests using cJSON and Python 3. |
 | `make test-coordinator` | Runs the standalone coordinator executable tests with scripted dependencies. |
-| `make test-integration` | All three binaries, the SQL scripts, an initialized dedicated test schema, the Oracle environment, and Member 5's executable integration runner. Set `INTEGRATION_RUNNER` if the runner uses a different path. |
+| `make test-integration` | All three binaries, the SQL scripts, an initialized dedicated test schema, the Oracle environment, and Member 5's executable `tests/integration/run_all.sh`. Override its path with `INTEGRATION_RUNNER`. |
 | `make clean` | Removes the generated `bin/` and `build/` directories. |
 
 ## Run after integration

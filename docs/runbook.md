@@ -103,7 +103,11 @@ SELECT job_id, attempt_id, worker_id, attempt_number, status
 FROM job_attempts ORDER BY job_id, attempt_number;
 ~~~
 
-Run `make test-integration` after M5 publishes the executable runner. Use the initialized dedicated test schema and set `INTEGRATION_RUNNER` if the runner uses a path other than `tests/integration/run.sh`.
+Stop the workers and restart the coordinator against the same schema. Query the first job again using its original job ID. Verify the completed result and attempt still match the evidence captured before restart. Start the workers again to obtain fresh sessions.
+
+Run `make test-integration` after M5 publishes the executable `tests/integration/run_all.sh`. Use an initialized dedicated test schema and stop the manual smoke-test processes before launching the runner. Override its path with `INTEGRATION_RUNNER` if needed.
+
+Use the [MVP handoffs](mvp-owner-handoffs.md) to review each module's acceptance evidence and agree on the SHA for the combined smoke run.
 
 ## 4. Record and verify system results
 

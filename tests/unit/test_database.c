@@ -143,7 +143,42 @@ int main(void)
     EXPECT(db_complete_job(db,owner,a.job_id,c[win].job.attempt_id,"{}"),LQ_ERR_STALE);
     EXPECT(db_register_worker(db,owner->worker_id,"vm",&other),LQ_ERR_CONFLICT);
     puts("PASS 7 - expired lease rejects late heartbeat and result");
+    RecoveryStats stats;
+    WorkerSession fresh;
+    Job later;
+    EXPECT(db_submit_job(db,&spec,&later),LQ_OK);
+    EXPECT(db_recover_expired(db,&stats),LQ_OK);
+    CHECK(stats.workers_offline==2 && stats.jobs_requeued==1 && !stats.jobs_failed);
+    EXPECT(db_get_job(db,a.job_id,&current),LQ_OK);
+    CHECK(current.status==JOB_PENDING && current.attempts==1 && !current.attempt_id[0]);
+    EXPECT(db_recover_expired(db,&stats),LQ_OK);
+    CHECK(!stats.workers_offline && !stats.jobs_requeued && !stats.jobs_failed);
+    puts("PASS 8 - expired idle and busy workers, idempotent recovery");
+
+    EXPECT(db_register_worker(db,owner->worker_id,"vm-new",&fresh),LQ_OK);
+    CHECK(strcmp(owner->session_id,fresh.session_id));
+    EXPECT(db_update_heartbeat(db,owner),LQ_ERR_STALE);
+    EXPECT(scheduler_claim_job(db,&fresh,&run),LQ_OK);
+    CHECK(!strcmp(run.job_id,a.job_id) && run.attempts==2 &&
+          strcmp(run.attempt_id,c[win].job.attempt_id));
+    EXPECT(db_complete_job(db,owner,a.job_id,c[win].job.attempt_id,"{}"),LQ_ERR_STALE);
+    EXPECT(db_recover_expired(db,&stats),LQ_OK);
+    CHECK(!stats.workers_offline && !stats.jobs_requeued && !stats.jobs_failed);
+    puts("PASS 9 - original FIFO, rotated session, old result rejected");
+
     db_close(db);
-    puts("ALL PHASE 2 DATABASE TESTS PASSED");
+    EXPECT(db_open(&db,&cfg),LQ_OK);
+    EXPECT(db_recover_on_startup(db,&stats),LQ_OK);
+    CHECK(stats.workers_offline==1 && !stats.jobs_requeued && stats.jobs_failed==1);
+    EXPECT(db_get_job(db,a.job_id,&current),LQ_OK);
+    CHECK(current.status==JOB_FAILED && current.attempts==2);
+    EXPECT(db_update_heartbeat(db,&fresh),LQ_ERR_STALE);
+    EXPECT(db_get_job(db,later.job_id,&current),LQ_OK);
+    CHECK(current.status==JOB_PENDING && !current.attempts);
+    EXPECT(db_recover_on_startup(db,&stats),LQ_OK);
+    CHECK(!stats.workers_offline && !stats.jobs_requeued && !stats.jobs_failed);
+    puts("PASS 10 - restart, retry exhaustion and repeated startup");
+    db_close(db);
+    puts("ALL DATABASE AND RECOVERY TESTS PASSED");
     return 0;
 }

@@ -23,5 +23,5 @@ function monitor_check_timeouts(now):
         last_recovery_check = now
 
 function on_coordinator_restart():
-    m2_recover_on_restart() 
+    m2_recover_on_restart()
 ```

@@ -10,7 +10,7 @@ id=$(submit_job fail --retries 2)
 wait_for_status "$id" FAILED 90
 check "job ended FAILED" [ "$(job_field "$id" Status)" = FAILED ]
 check "exactly three attempts (1 + 2 retries)" [ "$(job_field "$id" Attempts)" = 3 ]
-check "latest error message is shown" [ -n "$(job_field "$id" Error)" ] 
+check "latest error message is shown" [ -n "$(job_field "$id" Error)" ]
 
 id0=$(submit_job fail --retries 0)
 wait_for_status "$id0" FAILED 60

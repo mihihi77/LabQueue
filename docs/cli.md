@@ -1,4 +1,4 @@
-# Client CLI specification 
+# Client CLI specification
 
 Executable: `./bin/client`
 

@@ -11,8 +11,10 @@
 #define ACK_WORKERS_EMPTY "{\"type\":\"ACK\",\"request_id\":\"%REQID%\",\"workers\":[],\"count\":0}"
 #define ACK_STATUS                                                                             \
     "{\"type\":\"ACK\",\"request_id\":\"%REQID%\",\"job\":{\"job_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"," \
-    "\"job_type\":\"prime_count\",\"status\":\"COMPLETED\",\"worker_id\":\"worker-01\",\"attempts\":1," \
-    "\"max_retries\":3,\"result\":\"{\\\"count\\\":168}\"}}"
+    "\"attempt_id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"job_type\":\"prime_count\"," \
+    "\"payload\":{\"limit\":1000},\"timeout_sec\":30,\"status\":\"COMPLETED\"," \
+    "\"worker_id\":\"worker-01\",\"attempts\":1,\"max_retries\":3," \
+    "\"result\":\"{\\\"count\\\":168}\",\"error\":\"\"}}"
 
 static char out[8192];
 static char err[8192];
@@ -131,6 +133,17 @@ static void test_submit_parsing(void)
               "Job type:     prime_count\n"
               "Status:       PENDING\n");
 
+    /* Prime-count lower bound is 2; 0 and 1 must be rejected before RPC. */
+    char *prime_lower[] = {"client", "submit", "prime_count", "--limit", "2"};
+    mock_rpc_reply(LQ_OK, ACK_SUBMIT);
+    capture_begin();
+    code = client_run(5, prime_lower);
+    capture_end(out, sizeof(out), err, sizeof(err));
+    CHECK_INT(code, 0);
+    text = request_text();
+    CHECK_CONTAINS(text, "\"payload\":{\"limit\":2}");
+    free(text);
+
     char *sleep_job[] = {"client", "submit", "sleep", "--seconds", "20"};
     mock_rpc_reply(LQ_OK, ACK_SUBMIT);
     capture_begin();
@@ -170,6 +183,8 @@ static void test_submit_rejections(void)
     EXPECT_USAGE_ERROR("unsupported job type 'rm_rf'", "submit", "rm_rf");
     EXPECT_USAGE_ERROR("missing required argument --limit", "submit", "prime_count");
     EXPECT_USAGE_ERROR("missing required argument --seconds", "submit", "sleep");
+    EXPECT_USAGE_ERROR("job parameters rejected by validation", "submit", "prime_count", "--limit", "0");
+    EXPECT_USAGE_ERROR("job parameters rejected by validation", "submit", "prime_count", "--limit", "1");
     EXPECT_USAGE_ERROR("must not be negative", "submit", "prime_count", "--limit", "-5");
     EXPECT_USAGE_ERROR("expects a whole number", "submit", "prime_count", "--limit", "abc");
     EXPECT_USAGE_ERROR("expects a whole number", "submit", "prime_count", "--limit", "1.5");

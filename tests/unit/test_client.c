@@ -1,8 +1,4 @@
-/* Unit tests for client_submit(), client_get_status(), client_list_jobs() and
- * client_list_workers(), using the mock protocol_rpc(). Run under ASan to verify
- * that every cJSON object is released. */
 #include <string.h>
-
 #include "cJSON.h"
 #include "client.h"
 #include "mock_rpc.h"
@@ -72,7 +68,10 @@ static void test_submit_success(void)
     char *text = cJSON_PrintUnformatted(mock_rpc_last_request());
     CHECK_CONTAINS(text, "\"type\":\"SUBMIT_JOB\"");
     CHECK_CONTAINS(text, "\"request_id\":\"req-");
-    CHECK_CONTAINS(text, "\"job_type\":\"prime_count\",\"payload\":{\"limit\":1000},\"max_retries\":3,\"timeout_sec\":30");
+    CHECK_CONTAINS(text, "\"job_type\":\"prime_count\"");
+    CHECK_CONTAINS(text, "\"payload\":{\"limit\":1000}");
+    CHECK_CONTAINS(text, "\"max_retries\":3");
+    CHECK_CONTAINS(text, "\"timeout_sec\":30");
     free(text);
     CHECK_STR(err, "");
 }
@@ -185,8 +184,11 @@ static void test_get_status(void)
     Job job;
 
     setup();
-    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"job_type\":\"prime_count\",\"status\":\"COMPLETED\","
-                                "\"worker_id\":\"worker-01\",\"attempts\":1,\"max_retries\":3,\"result\":\"{\\\"count\\\":168}\"}}");
+    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                                "\"worker_id\":\"worker-01\",\"job_type\":\"prime_count\","
+                                "\"payload\":{\"limit\":1000},\"timeout_sec\":30,"
+                                "\"status\":\"COMPLETED\",\"attempts\":1,\"max_retries\":3,"
+                                "\"result\":\"{\\\"count\\\":168}\",\"error\":\"\"}}");
     CHECK_INT(get_status(ID_A, &job), LQ_OK);
     CHECK_STR(job.job_id, ID_A);
     CHECK_STR(job.spec.job_type, "prime_count");
@@ -194,6 +196,8 @@ static void test_get_status(void)
     CHECK_STR(job.worker_id, "worker-01");
     CHECK_INT(job.attempts, 1);
     CHECK_INT(job.spec.max_retries, 3);
+    CHECK_INT(job.spec.timeout_sec, 30);
+    CHECK_STR(job.spec.payload, "{\"limit\":1000}");
     CHECK_STR(job.result, "{\"count\":168}");
     char *text = cJSON_PrintUnformatted(mock_rpc_last_request());
     CHECK_CONTAINS(text, "\"type\":\"GET_STATUS\"");
@@ -204,31 +208,41 @@ static void test_get_status(void)
     const char *names[] = {"PENDING", "RUNNING", "COMPLETED", "FAILED"};
     JobStatus expected[] = {JOB_PENDING, JOB_RUNNING, JOB_COMPLETED, JOB_FAILED};
     for (int i = 0; i < 4; i++) {
-        char reply[256];
-        snprintf(reply, sizeof(reply), HEAD_FMT "\"job\":{\"status\":\"%s\",\"attempts\":2}}", names[i]);
+        char reply[768];
+        snprintf(reply, sizeof(reply), HEAD_FMT
+                 "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                 "\"worker_id\":\"\",\"job_type\":\"fail\",\"payload\":{},"
+                 "\"timeout_sec\":30,\"status\":\"%s\",\"attempts\":2,"
+                 "\"max_retries\":3,\"result\":\"\",\"error\":\"\"}}", names[i]);
         setup();
         mock_rpc_reply(LQ_OK, reply);
         CHECK_INT(get_status(ID_A, &job), LQ_OK);
         CHECK_INT(job.status, expected[i]);
-        CHECK_STR(job.job_id, ID_A); /* falls back to the requested ID */
+        CHECK_STR(job.job_id, ID_A);
     }
 
     setup();
-    mock_rpc_reply(LQ_OK, HEAD "\"status\":\"FAILED\",\"error\":\"boom\",\"attempts\":4}");
+    mock_rpc_reply(LQ_OK, HEAD "\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                                "\"worker_id\":\"worker-01\",\"job_type\":\"fail\",\"payload\":{},"
+                                "\"timeout_sec\":30,\"status\":\"FAILED\",\"error\":\"boom\","
+                                "\"attempts\":4,\"max_retries\":3,\"result\":\"\"}");
     CHECK_INT(get_status(ID_A, &job), LQ_OK); /* fields at the top level of the ACK */
     CHECK_INT(job.status, JOB_FAILED);
     CHECK_STR(job.error, "boom");
 
-    /* long error text is shortened with a visible marker, never silently */
-    char long_error[400], reply[600];
+    /* values exceeding shared byte capacities are rejected, never truncated */
+    char long_error[400], reply[1200];
     memset(long_error, 'e', sizeof(long_error) - 1);
     long_error[sizeof(long_error) - 1] = '\0';
-    snprintf(reply, sizeof(reply), HEAD_FMT "\"job\":{\"status\":\"FAILED\",\"error\":\"%s\"}}", long_error);
+    snprintf(reply, sizeof(reply), HEAD_FMT
+             "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+             "\"worker_id\":\"\",\"job_type\":\"fail\",\"payload\":{},"
+             "\"timeout_sec\":30,\"status\":\"FAILED\",\"attempts\":1,"
+             "\"max_retries\":3,\"result\":\"\",\"error\":\"%s\"}}", long_error);
     setup();
     mock_rpc_reply(LQ_OK, reply);
-    CHECK_INT(get_status(ID_A, &job), LQ_OK);
-    CHECK_INT(strlen(job.error), LQ_ERROR_CAP - 1);
-    CHECK_CONTAINS(job.error, "eee...");
+    CHECK_INT(get_status(ID_A, &job), LQ_ERR_INTERNAL);
+    CHECK_CONTAINS(err, "protocol error");
 
     /* malformed fields are rejected */
     const char *malformed[] = {
@@ -251,10 +265,14 @@ static void test_get_status(void)
 
     /* an oversized result is rejected instead of truncated */
     static char big[LQ_RESULT_CAP + 64];
-    static char big_reply[LQ_RESULT_CAP + 256];
+    static char big_reply[LQ_RESULT_CAP + 512];
     memset(big, '9', LQ_RESULT_CAP + 20);
     big[LQ_RESULT_CAP + 20] = '\0';
-    snprintf(big_reply, sizeof(big_reply), HEAD_FMT "\"job\":{\"status\":\"COMPLETED\",\"result\":\"%s\"}}", big);
+    snprintf(big_reply, sizeof(big_reply), HEAD_FMT
+             "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+             "\"worker_id\":\"worker-01\",\"job_type\":\"prime_count\",\"payload\":{},"
+             "\"timeout_sec\":30,\"status\":\"COMPLETED\",\"attempts\":1,"
+             "\"max_retries\":3,\"result\":\"%s\",\"error\":\"\"}}", big);
     setup();
     mock_rpc_reply(LQ_OK, big_reply);
     CHECK_INT(get_status(ID_A, &job), LQ_ERR_INTERNAL);
@@ -262,7 +280,11 @@ static void test_get_status(void)
     /* a result of exactly the maximum length is kept whole */
     memset(big, '8', LQ_RESULT_CAP - 1);
     big[LQ_RESULT_CAP - 1] = '\0';
-    snprintf(big_reply, sizeof(big_reply), HEAD_FMT "\"job\":{\"status\":\"COMPLETED\",\"result\":\"%s\"}}", big);
+    snprintf(big_reply, sizeof(big_reply), HEAD_FMT
+             "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+             "\"worker_id\":\"worker-01\",\"job_type\":\"prime_count\",\"payload\":{},"
+             "\"timeout_sec\":30,\"status\":\"COMPLETED\",\"attempts\":1,"
+             "\"max_retries\":3,\"result\":\"%s\",\"error\":\"\"}}", big);
     setup();
     mock_rpc_reply(LQ_OK, big_reply);
     CHECK_INT(get_status(ID_A, &job), LQ_OK);
@@ -310,8 +332,10 @@ static void test_status_display(void)
      * check the status mapping through the public API with a PENDING job that still
      * carries a stale worker_id from a previous attempt */
     setup();
-    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"job_type\":\"sleep\",\"status\":\"PENDING\","
-                                "\"worker_id\":\"worker-02\",\"attempts\":2,\"max_retries\":3}}");
+    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                                "\"job_type\":\"sleep\",\"payload\":{\"seconds\":2},\"timeout_sec\":30,"
+                                "\"status\":\"PENDING\",\"worker_id\":\"worker-02\","
+                                "\"attempts\":2,\"max_retries\":3,\"result\":\"\",\"error\":\"\"}}");
     char *argv[] = {"client", "status", ID_A};
     extern int client_run(int, char **);
     capture_begin();
@@ -325,8 +349,11 @@ static void test_status_display(void)
     CHECK_NOT_CONTAINS(out, "Error:");
 
     setup();
-    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"job_type\":\"fail\",\"status\":\"FAILED\","
-                                "\"worker_id\":\"worker-02\",\"attempts\":3,\"max_retries\":2,\"error\":\"simulated failure\"}}");
+    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                                "\"job_type\":\"fail\",\"payload\":{},\"timeout_sec\":30,"
+                                "\"status\":\"FAILED\",\"worker_id\":\"worker-02\","
+                                "\"attempts\":3,\"max_retries\":2,\"result\":\"\","
+                                "\"error\":\"simulated failure\"}}");
     capture_begin();
     code = client_run(3, argv);
     capture_end(out, sizeof(out), err, sizeof(err));
@@ -337,7 +364,10 @@ static void test_status_display(void)
     CHECK_NOT_CONTAINS(out, "Result:");
 
     setup();
-    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"job_type\":\"fail\",\"status\":\"FAILED\"}}");
+    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                                "\"job_type\":\"fail\",\"payload\":{},\"timeout_sec\":30,"
+                                "\"status\":\"FAILED\",\"worker_id\":\"\",\"attempts\":1,"
+                                "\"max_retries\":3,\"result\":\"\",\"error\":\"\"}}");
     capture_begin();
     code = client_run(3, argv);
     capture_end(out, sizeof(out), err, sizeof(err));
@@ -345,8 +375,10 @@ static void test_status_display(void)
 
     /* the complete job ID and result are printed, never shortened */
     setup();
-    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"job_type\":\"prime_count\",\"status\":\"COMPLETED\","
-                                "\"worker_id\":\"w\",\"attempts\":1,\"max_retries\":3,\"result\":\"{\\\"count\\\":78498,\\\"limit\\\":1000000}\"}}");
+    mock_rpc_reply(LQ_OK, HEAD "\"job\":{\"job_id\":\"" ID_A "\",\"attempt_id\":\"" ID_B "\","
+                                "\"job_type\":\"prime_count\",\"payload\":{\"limit\":1000000},\"timeout_sec\":30,"
+                                "\"status\":\"COMPLETED\",\"worker_id\":\"w\",\"attempts\":1,"
+                                "\"max_retries\":3,\"result\":\"{\\\"count\\\":78498,\\\"limit\\\":1000000}\",\"error\":\"\"}}");
     capture_begin();
     code = client_run(3, argv);
     capture_end(out, sizeof(out), err, sizeof(err));
@@ -409,8 +441,9 @@ static void test_list_jobs(void)
     capture_begin();
     status = client_list_jobs(&config, 0, 20);
     capture_end(out, sizeof(out), err, sizeof(err));
-    CHECK_INT(status, LQ_OK);
-    CHECK_CONTAINS(err, "warning: reply count (5) does not match the 1 entries");
+    CHECK_INT(status, LQ_ERR_INTERNAL);
+    CHECK_STR(out, "");
+    CHECK_CONTAINS(err, "protocol error: list count does not match");
 
     const char *malformed[] = {
         HEAD "\"jobs\":[]}",

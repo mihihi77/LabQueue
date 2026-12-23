@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "config.h"
 #include "protocol.h"
 
 static const char *const JOB_TYPES[] = {"prime_count", "sleep", "fail"};
@@ -345,46 +346,53 @@ void support_field_text(const cJSON *object, const char *name, char *dst, size_t
 /*
  * Maps a job object to the shared Job structure. Identifiers, the job type and
  * the result must fit their buffers: anything longer is rejected as malformed
- * instead of being cut short. An over-long error message is shortened with a
- * visible "..." marker.
+ * instead of being cut short, including the error message.
  */
+static int support_read_uint_field(const cJSON *object, const char *name, unsigned int *out)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, name);
+    if (!cJSON_IsNumber(item) || item->valuedouble < 0.0 ||
+        item->valuedouble > (double)UINT_MAX ||
+        item->valuedouble != (double)(unsigned int)item->valuedouble) {
+        return 0;
+    }
+    *out = (unsigned int)item->valuedouble;
+    return 1;
+}
+
 LqStatus support_parse_job(const cJSON *object, const char *fallback_id, Job *out)
 {
     const cJSON *status = cJSON_GetObjectItemCaseSensitive(object, "status");
-    const cJSON *error = cJSON_GetObjectItemCaseSensitive(object, "error");
+    const cJSON *payload = cJSON_GetObjectItemCaseSensitive(object, "payload");
 
-    memset(out, 0, sizeof(*out));
-    if (!cJSON_IsObject(object) || !cJSON_IsString(status) || status->valuestring == NULL ||
-        !support_parse_job_status(status->valuestring, &out->status)) {
+    if (out == NULL || !cJSON_IsObject(object)) {
         return LQ_ERR_INTERNAL;
     }
-    if (!support_copy_string_field(object, "job_id", out->job_id, sizeof(out->job_id)) ||
+    memset(out, 0, sizeof(*out));
+    if (!cJSON_IsString(status) || status->valuestring == NULL ||
+        !support_parse_job_status(status->valuestring, &out->status) ||
+        !support_copy_string_field(object, "job_id", out->job_id, sizeof(out->job_id)) ||
         !support_copy_string_field(object, "attempt_id", out->attempt_id, sizeof(out->attempt_id)) ||
         !support_copy_string_field(object, "worker_id", out->worker_id, sizeof(out->worker_id)) ||
         !support_copy_string_field(object, "job_type", out->spec.job_type, sizeof(out->spec.job_type)) ||
-        !support_copy_string_field(object, "result", out->result, sizeof(out->result))) {
+        !support_copy_string_field(object, "result", out->result, sizeof(out->result)) ||
+        !support_copy_string_field(object, "error", out->error, sizeof(out->error)) ||
+        !support_read_uint_field(object, "attempts", &out->attempts) ||
+        !support_read_uint_field(object, "max_retries", &out->spec.max_retries) ||
+        !support_read_uint_field(object, "timeout_sec", &out->spec.timeout_sec) ||
+        out->spec.job_type[0] == '\0' || out->spec.max_retries > MAX_RETRIES ||
+        out->spec.timeout_sec == 0 || out->spec.timeout_sec > MAX_JOB_TIMEOUT_SEC ||
+        !cJSON_IsObject(payload)) {
         return LQ_ERR_INTERNAL;
     }
-    if (cJSON_IsString(error) && error->valuestring != NULL) {
-        if (strlen(error->valuestring) >= sizeof(out->error)) {
-            snprintf(out->error, sizeof(out->error), "%.*s...", (int)sizeof(out->error) - 4, error->valuestring);
-        } else {
-            snprintf(out->error, sizeof(out->error), "%s", error->valuestring);
-        }
-    } else if (error != NULL && !cJSON_IsNull(error)) {
-        return LQ_ERR_INTERNAL;
-    }
-    if (out->job_id[0] == '\0') {
+    if (out->job_id[0] == '\0' && fallback_id != NULL &&
+        strlen(fallback_id) < sizeof(out->job_id)) {
         snprintf(out->job_id, sizeof(out->job_id), "%s", fallback_id);
     }
-    out->attempts = support_number_field(object, "attempts");
-    out->spec.max_retries = support_number_field(object, "max_retries");
-    out->spec.timeout_sec = support_number_field(object, "timeout_sec");
-
-    const cJSON *payload = cJSON_GetObjectItemCaseSensitive(object, "payload");
-    if (!cJSON_IsObject(payload) || out->spec.timeout_sec == 0) {
+    if (out->job_id[0] == '\0') {
         return LQ_ERR_INTERNAL;
     }
+
     char *compact_payload = cJSON_PrintUnformatted(payload);
     if (compact_payload == NULL || strlen(compact_payload) >= sizeof(out->spec.payload)) {
         cJSON_free(compact_payload);

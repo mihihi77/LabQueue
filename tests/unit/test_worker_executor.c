@@ -1,7 +1,3 @@
-/*
- * Runs production worker tasks through the fork/pipe executor without a coordinator.
- */
-
 #undef NDEBUG
 #include <assert.h>
 #include <errno.h>

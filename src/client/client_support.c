@@ -379,5 +379,18 @@ LqStatus support_parse_job(const cJSON *object, const char *fallback_id, Job *ou
     }
     out->attempts = support_number_field(object, "attempts");
     out->spec.max_retries = support_number_field(object, "max_retries");
+    out->spec.timeout_sec = support_number_field(object, "timeout_sec");
+
+    const cJSON *payload = cJSON_GetObjectItemCaseSensitive(object, "payload");
+    if (!cJSON_IsObject(payload) || out->spec.timeout_sec == 0) {
+        return LQ_ERR_INTERNAL;
+    }
+    char *compact_payload = cJSON_PrintUnformatted(payload);
+    if (compact_payload == NULL || strlen(compact_payload) >= sizeof(out->spec.payload)) {
+        cJSON_free(compact_payload);
+        return LQ_ERR_INTERNAL;
+    }
+    snprintf(out->spec.payload, sizeof(out->spec.payload), "%s", compact_payload);
+    cJSON_free(compact_payload);
     return LQ_OK;
 }

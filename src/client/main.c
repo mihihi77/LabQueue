@@ -81,13 +81,20 @@ LqStatus client_submit(const ClientConfig *config, const JobSpec *spec, char job
         fprintf(stderr, "error: job payload is not a JSON object\n");
         return LQ_ERR_INVALID;
     }
-    cJSON_Delete(payload);
 
     cJSON *request = support_new_request("SUBMIT_JOB", request_id, sizeof(request_id));
     if (request == NULL || cJSON_AddStringToObject(request, "job_type", spec->job_type) == NULL ||
-        cJSON_AddRawToObject(request, "payload", spec->payload) == NULL ||
         cJSON_AddNumberToObject(request, "max_retries", (double)spec->max_retries) == NULL ||
         cJSON_AddNumberToObject(request, "timeout_sec", (double)spec->timeout_sec) == NULL) {
+        cJSON_Delete(request);
+        cJSON_Delete(payload);
+        fprintf(stderr, "error: out of memory\n");
+        return LQ_ERR_INTERNAL;
+    }
+
+    /* The request takes ownership only after AddItemToObject succeeds. */
+    if (!cJSON_AddItemToObject(request, "payload", payload)) {
+        cJSON_Delete(payload);
         cJSON_Delete(request);
         fprintf(stderr, "error: out of memory\n");
         return LQ_ERR_INTERNAL;
@@ -238,9 +245,11 @@ static LqStatus list_request(const ClientConfig *config, const char *type, size_
         *reply = NULL;
         return support_protocol_failure("reply does not contain a valid list and count");
     }
-    if ((size_t)count->valuedouble != (size_t)cJSON_GetArraySize(*array)) {
-        fprintf(stderr, "warning: reply count (%.0f) does not match the %d entries received\n",
-                count->valuedouble, cJSON_GetArraySize(*array));
+    if (count->valuedouble != (double)cJSON_GetArraySize(*array)) {
+        cJSON_Delete(*reply);
+        *reply = NULL;
+        *array = NULL;
+        return support_protocol_failure("list count does not match the number of returned rows");
     }
     return LQ_OK;
 }

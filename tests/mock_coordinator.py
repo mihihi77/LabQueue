@@ -26,22 +26,41 @@ def pad(prefix):
 
 
 JOB_A, JOB_B, JOB_C, JOB_D = pad("8a21f0c3"), pad("94e12ab0"), pad("72bcf1a0"), pad("681f00d1")
+def make_job(job_id, job_type, status, worker_id, attempts, max_retries, payload,
+             result="", error="", attempt_id=""):
+    return {
+        "job_id": job_id,
+        "attempt_id": attempt_id,
+        "worker_id": worker_id,
+        "job_type": job_type,
+        "payload": payload,
+        "max_retries": max_retries,
+        "timeout_sec": 30,
+        "status": status,
+        "attempts": attempts,
+        "result": result,
+        "error": error,
+    }
+
+
+ATTEMPT_A = pad("a1")
+ATTEMPT_B = pad("b2")
+ATTEMPT_D = pad("d4")
 JOBS = [
-    {"job_id": JOB_A, "job_type": "prime_count", "status": "COMPLETED", "worker_id": "worker-01",
-     "attempts": 1, "max_retries": 3, "result": "{\"count\":78498}", "error": ""},
-    {"job_id": JOB_B, "job_type": "sleep", "status": "RUNNING", "worker_id": "worker-01",
-     "attempts": 1, "max_retries": 3, "result": "", "error": ""},
-    {"job_id": JOB_C, "job_type": "fail", "status": "PENDING", "worker_id": "worker-02",
-     "attempts": 2, "max_retries": 3, "result": "", "error": "simulated failure"},
-    {"job_id": JOB_D, "job_type": "prime_count", "status": "FAILED", "worker_id": "worker-02",
-     "attempts": 4, "max_retries": 3, "result": "", "error": "simulated failure"},
+    make_job(JOB_A, "prime_count", "COMPLETED", "worker-01", 1, 3,
+             {"limit": 1000000}, "{\"count\":78498}", attempt_id=ATTEMPT_A),
+    make_job(JOB_B, "sleep", "RUNNING", "worker-01", 1, 3,
+             {"seconds": 20}, attempt_id=ATTEMPT_B),
+    make_job(JOB_C, "fail", "PENDING", "", 2, 3, {}),
+    make_job(JOB_D, "prime_count", "FAILED", "worker-02", 4, 3,
+             {"limit": 100}, error="simulated failure", attempt_id=ATTEMPT_D),
 ]
 WORKERS = [
     {"worker_id": "worker-01", "hostname": "lab-pc-01", "status": "BUSY", "current_job_id": JOB_B,
      "last_heartbeat": 1797000000},
     {"worker_id": "worker-02", "hostname": "lab-pc-02", "status": "IDLE", "current_job_id": "",
      "last_heartbeat": 1797000001},
-    {"worker_id": "worker-03", "hostname": "lab-pc-03", "status": "OFFLINE", "current_job_id": JOB_B,
+    {"worker_id": "worker-03", "hostname": "lab-pc-03", "status": "OFFLINE", "current_job_id": "",
      "last_heartbeat": 1796999900},
 ]
 LOCK = threading.Lock()
@@ -83,9 +102,9 @@ class Handler(socketserver.StreamRequestHandler):
             with LOCK:
                 SUBMITTED[0] += 1
                 job_id = "%08x" % (0xA1000000 + SUBMITTED[0]) + "0" * 24
-                JOBS.append({"job_id": job_id, "job_type": msg["job_type"], "status": "PENDING",
-                             "worker_id": "", "attempts": 0, "max_retries": msg.get("max_retries", 3),
-                             "result": "", "error": ""})
+                JOBS.append(make_job(job_id, msg["job_type"], "PENDING", "", 0,
+                                     msg.get("max_retries", 3), msg["payload"],
+                                     attempt_id=""))
             ack(job_id=job_id)
         elif kind == "GET_STATUS":
             job_id = msg.get("job_id", "")
@@ -103,13 +122,13 @@ class Handler(socketserver.StreamRequestHandler):
             elif job_id.startswith("99999999"):
                 self.send_obj({"type": "ASSIGN_JOB", "request_id": rid})
             elif job_id.startswith("bbbbbbbb"):
-                ack(job={**JOBS[1], "job_id": job_id, "worker_id": "worker-\x1b[31m01"})
+                ack(job={**JOBS[3], "job_id": job_id, "error": "worker-\x1b[31m01"})
             else:
                 error(-4, "no such job")
         elif kind == "LIST_JOBS":
             offset, limit = msg.get("offset", 0), msg.get("limit", 20)
             page = JOBS[offset:offset + limit]
-            ack(jobs=[{k: j[k] for k in ("job_id", "job_type", "status", "attempts")} for j in page], count=len(page))
+            ack(jobs=page, count=len(page))
         elif kind == "LIST_WORKERS":
             offset, limit = msg.get("offset", 0), msg.get("limit", 20)
             page = WORKERS[offset:offset + limit]

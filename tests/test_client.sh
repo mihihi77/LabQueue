@@ -68,7 +68,8 @@ in_log "$LOG_B" '"max_retries":2' && ok "--retries sent as max_retries" || bad "
 in_log "$LOG_B" '"payload":{}' && ok "fail payload is empty object" || bad "fail payload"
 run $B "submit with --timeout 5" 0 - submit prime_count --limit 10 --timeout 5
 in_log "$LOG_B" '"timeout_sec":5' && ok "--timeout sent as timeout_sec" || bad "--timeout not sent"
-run $B "prime limit 0 accepted" 0 - submit prime_count --limit 0
+run $B "prime limit 0 rejected locally" 2 "job parameters rejected by validation" submit prime_count --limit 0
+run $B "prime limit 1 rejected locally" 2 "job parameters rejected by validation" submit prime_count --limit 1
 run $B "options accepted in any order" 0 - submit sleep --timeout 9 --seconds 1 --retries 0
 
 echo "== submit validation: nothing may reach the network =="
@@ -125,12 +126,12 @@ run $A "status without id" 2 "requires a job ID" status
 run $A "status with two ids" 2 "unexpected argument" status 8a21f0c3 8a21f0c3
 run $A "malformed job id rejected locally" 2 "not a valid job ID" status 'abc;rm -rf /'
 run $A "overlong job id rejected locally" 2 "not a valid job ID" status 8a21f0c30000000000000000000000000000000000
-run $A "mismatched request_id" 1 "protocol error" status ffffffff000000000000000000000000
-run $A "reply that is not JSON" 1 "protocol error" status eeeeeeee000000000000000000000000
+run $A "mismatched request_id" 1 "network error" status ffffffff000000000000000000000000
+run $A "reply that is not JSON" 1 "network error" status eeeeeeee000000000000000000000000
 run $A "connection closed without reply" 1 "network error" status dddddddd000000000000000000000000
-run $A "job reply missing status field" 1 "protocol error" status cccccccc000000000000000000000000
-run $A "unexpected reply type" 1 "unexpected reply type" status 99999999000000000000000000000000
-run $A "terminal escape in server text" 0 "worker-?[31m01" status bbbbbbbb000000000000000000000000
+run $A "job reply missing status field" 1 "network error" status cccccccc000000000000000000000000
+run $A "unexpected reply type" 1 "network error" status 99999999000000000000000000000000
+run $A "terminal escape in server text" 0 "Error:        worker-?[31m01" status bbbbbbbb000000000000000000000000
 ! grep -q "$ESC" "$OUT" && ok "no raw ESC byte reaches the terminal" || bad "ESC byte printed"
 
 echo "== jobs and workers (server A) =="

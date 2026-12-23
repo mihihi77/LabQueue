@@ -1,0 +1,15 @@
+#
+# Keeps local credentials, IDE settings, and generated artifacts out of Git.
+#
+
+/.idea/
+/bin/
+/build/
+
+.env
+.env.*
+!.env.example
+
+/core
+/core.[0-9]*
+*.core

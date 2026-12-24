@@ -4,7 +4,7 @@
 
 #define _GNU_SOURCE
 
-#include "server.h"
+#include "server_internal.h"
 
 #include <cJSON.h>
 #include <errno.h>
@@ -37,6 +37,11 @@ static void request_stop(int signal_number)
 {
     (void)signal_number;
     atomic_store_explicit(&stop_requested, true, memory_order_relaxed);
+}
+
+bool server_stop_requested(void)
+{
+    return atomic_load_explicit(&stop_requested, memory_order_relaxed);
 }
 
 static void *handle_connection(void *argument)
@@ -101,14 +106,14 @@ static Handler *available_slot(Handler slots[MAX_CONNECTIONS])
 
 static LqStatus accept_connections(int listener, Db *db, Handler slots[MAX_CONNECTIONS])
 {
-    while (!atomic_load_explicit(&stop_requested, memory_order_relaxed)) {
+    while (!server_stop_requested()) {
         Handler *slot = available_slot(slots);
         struct pollfd ready = {.fd = slot == NULL ? -1 : listener, .events = POLLIN};
         int count = poll(&ready, 1, HANDLER_CHECK_MS);
         if (count < 0 && errno != EINTR) {
             return LQ_ERR_NETWORK;
         }
-        if (count <= 0 || atomic_load_explicit(&stop_requested, memory_order_relaxed)) {
+        if (count <= 0 || server_stop_requested()) {
             continue;
         }
         if (!(ready.revents & POLLIN)) {
@@ -121,7 +126,7 @@ static LqStatus accept_connections(int listener, Db *db, Handler slots[MAX_CONNE
             }
             return LQ_ERR_NETWORK;
         }
-        if (atomic_load_explicit(&stop_requested, memory_order_relaxed)) {
+        if (server_stop_requested()) {
             close(fd);
             break;
         }
@@ -137,24 +142,37 @@ static LqStatus accept_connections(int listener, Db *db, Handler slots[MAX_CONNE
     return LQ_OK;
 }
 
-LqStatus server_run(Db *db, uint16_t port)
+LqStatus server_install_signal_handlers(ServerSignalHandlers *handlers)
 {
-    if (db == NULL || port == 0) {
-        return LQ_ERR_INVALID;
-    }
     if (!atomic_is_lock_free(&stop_requested)) {
         return LQ_ERR_INTERNAL;
     }
     atomic_store_explicit(&stop_requested, false, memory_order_relaxed);
     struct sigaction stop = {.sa_handler = request_stop};
-    struct sigaction previous_int;
-    struct sigaction previous_term;
-    if (sigemptyset(&stop.sa_mask) == -1 || sigaction(SIGINT, &stop, &previous_int) == -1) {
+    if (sigemptyset(&stop.sa_mask) == -1 ||
+        sigaction(SIGINT, &stop, &handlers->previous_int) == -1) {
         return LQ_ERR_INTERNAL;
     }
-    if (sigaction(SIGTERM, &stop, &previous_term) == -1) {
-        sigaction(SIGINT, &previous_int, NULL);
+    if (sigaction(SIGTERM, &stop, &handlers->previous_term) == -1) {
+        sigaction(SIGINT, &handlers->previous_int, NULL);
         return LQ_ERR_INTERNAL;
+    }
+    return LQ_OK;
+}
+
+void server_restore_signal_handlers(const ServerSignalHandlers *handlers)
+{
+    sigaction(SIGTERM, &handlers->previous_term, NULL);
+    sigaction(SIGINT, &handlers->previous_int, NULL);
+}
+
+LqStatus server_serve(Db *db, uint16_t port)
+{
+    if (db == NULL || port == 0) {
+        return LQ_ERR_INVALID;
+    }
+    if (server_stop_requested()) {
+        return LQ_OK;
     }
 
     LqStatus status = LQ_ERR_NETWORK;
@@ -172,7 +190,19 @@ LqStatus server_run(Db *db, uint16_t port)
             }
         }
     }
-    sigaction(SIGTERM, &previous_term, NULL);
-    sigaction(SIGINT, &previous_int, NULL);
+    return status;
+}
+
+LqStatus server_run(Db *db, uint16_t port)
+{
+    if (db == NULL || port == 0) {
+        return LQ_ERR_INVALID;
+    }
+    ServerSignalHandlers handlers;
+    LqStatus status = server_install_signal_handlers(&handlers);
+    if (status == LQ_OK) {
+        status = server_serve(db, port);
+        server_restore_signal_handlers(&handlers);
+    }
     return status;
 }

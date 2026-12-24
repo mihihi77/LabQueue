@@ -1,0 +1,19 @@
+#ifndef LABQUEUE_CONFIG_H
+#define LABQUEUE_CONFIG_H
+
+/* TEST STAND-IN: copy of the shared contract (owner: Member 1). Do not ship. */
+
+#define DEFAULT_HOST "127.0.0.1"
+#define DEFAULT_PORT 8080
+#define HEARTBEAT_INTERVAL_SEC 3
+#define WORKER_TIMEOUT_SEC 9
+#define MONITOR_INTERVAL_SEC 1
+#define JOB_POLL_INTERVAL_SEC 1
+#define DEFAULT_MAX_RETRIES 3
+#define DEFAULT_JOB_TIMEOUT_SEC 30
+#define MAX_MESSAGE_SIZE 65536
+#define MAX_PAGE_SIZE 20
+#define MAX_CONNECTIONS 64
+#define NETWORK_TIMEOUT_SEC 2
+
+#endif

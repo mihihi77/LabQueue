@@ -21,9 +21,17 @@ The second command is for the private lab VM only. It requires Bash, OpenSSL, su
 
 For an existing isolated empty test schema whose name starts with LQ_TEST_, initialize the tables and indexes once, export the three DB variables and LD_LIBRARY_PATH, build with --build-only and run ./bin/test_database. Never point the tests at a shared database.
 
-The test covers empty pages, bad input, registration conflicts, heartbeat checks, FIFO ordering, stale completion, reconnect persistence, retry exhaustion, competing threads and lease expiration. The final stages deliberately wait about 20 seconds. Capture all seven PASS lines and the process exit status from the actual VM. These are expected outcomes pending an Oracle run.
+The test covers empty pages, bad input, registration conflicts, heartbeat checks, FIFO ordering, stale completion, reconnect persistence, retry exhaustion, competing threads and lease expiration. The final stages deliberately wait about 20 seconds. Capture all ten PASS lines and the process exit status from the actual VM. These are expected outcomes pending an Oracle run.
 
-Phase 4 owns db_recover_expired and db_recover_on_startup. Their declarations remain available. The final timeout test deliberately leaves an expired assignment in the isolated schema. Integration with the full coordinator and recovery is outside this standalone build.
+## M2 and M4 recovery contract
+
+M4 calls recovery_on_startup(db, &stats) once before starting handlers or the monitor. Forward it to db_recover_on_startup and abort startup on error. Never invoke startup recovery on a live coordinator. The monitor calls recovery_scan(db, &stats) which forwards to db_recover_expired. Wait outside the lock. Join the monitor and all handlers before db_close.
+
+M2 owns all SQL. Use the same Db instance for scheduling, recovery and db_update_heartbeat. A heartbeat carries the worker and session IDs. Only Oracle supplies the time. Only the heartbeat path renews an existing valid lease. Reject stale reports. M4 must not lock Db again, change counters, set next_run_at or enqueue a second time.
+
+One recovery transaction expires RUNNING attempts, marks affected workers OFFLINE and returns eligible jobs to PENDING without changing created_at or attempts. A replaced session is protected. Retain attempt history. Only claims increment attempts. When attempts >= 1 + max_retries the job becomes FAILED. Stats count committed transitions, including expired idle workers. Repeated scans should return zero when nothing else expires.
+
+Tests 8–10 extend the existing isolated runner. They require the original test sequence and default timing. Verify on Oracle before integration. Full monitor and crash integration tests remain separate.
 
 ## Data model
 

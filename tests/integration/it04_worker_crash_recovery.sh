@@ -24,7 +24,7 @@ kill_worker "$victim" KILL
 
 t_detect=""; t_requeue=""; t_reassign=""; t_done=""
 if [ "$DRY" != 1 ]; then
-    deadline=$(awk -v n="$t_kill" 'BEGIN { print n + 120 }')
+    deadline=$(awk -v n="$t_kill" 'BEGIN { printf "%.9f", n + 120 }')
     while awk -v n="$(now)" -v d="$deadline" 'BEGIN { exit !(n < d) }'; do
         [ -z "$t_detect" ] && [ "$(worker_status "$victim")" = OFFLINE ] && t_detect=$(now)
         status=$(job_field "$id" Status)

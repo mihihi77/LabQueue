@@ -22,6 +22,10 @@ check_heartbeats() {
         test "$(heartbeat_acks worker-02)" -gt "$second_count"
 }
 
+wait_for_both_completions() {
+    wait_for_status "$1" COMPLETED 45 && wait_for_status "$2" COMPLETED 45
+}
+
 start_coordinator
 queued_id=$(submit_job prime_count --limit 10)
 check "submission succeeds while zero workers are registered" test -n "$queued_id"
@@ -54,11 +58,7 @@ check_heartbeats busy
 check "both jobs remained RUNNING through busy heartbeat checks" bash -c \
     '[ "$1" = RUNNING ] && [ "$2" = RUNNING ]' _ \
     "$(job_field "$first" Status)" "$(job_field "$second" Status)"
-wait_for_status "$first" COMPLETED 45
-wait_for_status "$second" COMPLETED 45
-check "both concurrent jobs completed" bash -c \
-    '[ "$1" = COMPLETED ] && [ "$2" = COMPLETED ]' _ \
-    "$(job_field "$first" Status)" "$(job_field "$second" Status)"
+check "both concurrent jobs completed" wait_for_both_completions "$first" "$second"
 
 # Stop workers before restarting the coordinator; keep the completed database rows.
 kill_worker worker-01 TERM

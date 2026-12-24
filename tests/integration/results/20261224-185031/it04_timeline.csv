@@ -1,0 +1,6 @@
+event,epoch_seconds,seconds_after_kill
+worker_killed,1798113134.191654233,0.000
+failure_detected,1798113142.733704714,8.54
+job_requeued,1798113142.799794647,8.61
+job_reassigned,1798113143.475965783,9.28
+job_completed,1798113163.453502209,29.26

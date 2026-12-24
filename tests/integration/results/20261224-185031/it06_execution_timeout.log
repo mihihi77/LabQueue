@@ -1,0 +1,7 @@
+18:52:50 [it06_execution_timeout] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:52:52 [it06_execution_timeout] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:53:00 [it06_execution_timeout] PASS: job ended FAILED
+18:53:00 [it06_execution_timeout] PASS: failure came after about the 5 s limit, well before 20 s
+18:53:00 [it06_execution_timeout] PASS: error message mentions the timeout
+18:53:00 [it06_execution_timeout] PASS: worker has no leftover child process
+18:53:00 [it06_execution_timeout] RESULT: all 4 checks passed

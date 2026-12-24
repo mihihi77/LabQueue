@@ -1,0 +1,23 @@
+18:53:35 [it09_mvp_smoke] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:53:37 [it09_mvp_smoke] PASS: submission succeeds while zero workers are registered
+18:53:37 [it09_mvp_smoke] PASS: job remains PENDING with zero workers
+18:53:38 [it09_mvp_smoke] PASS: zero-worker job has not been attempted
+18:53:38 [it09_mvp_smoke] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:53:39 [it09_mvp_smoke] PASS: queued job completes after a worker registers
+18:53:39 [it09_mvp_smoke] PASS: prime_count result is {"count":4}
+18:53:39 [it09_mvp_smoke] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:53:45 [it09_mvp_smoke] PASS: worker-01 heartbeat acknowledged while idle
+18:53:45 [it09_mvp_smoke] PASS: worker-02 heartbeat acknowledged while idle
+18:53:45 [it09_mvp_smoke] PASS: both concurrent jobs were accepted
+18:53:46 [it09_mvp_smoke] PASS: two jobs were observed RUNNING concurrently
+18:53:51 [it09_mvp_smoke] PASS: worker-01 heartbeat acknowledged while busy
+18:53:52 [it09_mvp_smoke] PASS: worker-02 heartbeat acknowledged while busy
+18:53:52 [it09_mvp_smoke] PASS: both jobs remained RUNNING through busy heartbeat checks
+18:54:07 [it09_mvp_smoke] PASS: both concurrent jobs completed
+18:54:07 [it09_mvp_smoke] kill worker worker-01 (signal TERM)
+18:54:07 [it09_mvp_smoke] kill worker worker-02 (signal TERM)
+18:54:07 [it09_mvp_smoke] stop coordinator (kill -KILL)
+18:54:07 [it09_mvp_smoke] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:54:09 [it09_mvp_smoke] PASS: job is still COMPLETED after restart
+18:54:09 [it09_mvp_smoke] PASS: prime_count result survives restart
+18:54:10 [it09_mvp_smoke] RESULT: all 15 checks passed

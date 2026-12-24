@@ -1,0 +1,12 @@
+18:52:09 [it04_worker_crash_recovery] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:52:11 [it04_worker_crash_recovery] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:52:13 [it04_worker_crash_recovery] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:52:14 [it04_worker_crash_recovery] PASS: a worker claimed the job
+18:52:14 [it04_worker_crash_recovery] kill worker worker-02 (signal KILL)
+18:52:43 [it04_worker_crash_recovery] PASS: crashed worker was marked OFFLINE
+18:52:43 [it04_worker_crash_recovery] PASS: failure detected within 15 s of the crash (about 6 to 10 s expected)
+18:52:43 [it04_worker_crash_recovery] PASS: job was assigned again (Attempts >= 2)
+18:52:43 [it04_worker_crash_recovery] PASS: job finished COMPLETED after the crash
+18:52:43 [it04_worker_crash_recovery] PASS: job was finished by the other worker
+18:52:43 [it04_worker_crash_recovery] timeline written to /mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it04_timeline.csv; also keep coordinator.log and the attempt history as evidence
+18:52:44 [it04_worker_crash_recovery] RESULT: all 6 checks passed

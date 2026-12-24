@@ -69,8 +69,9 @@ make test-integration
 The runner records logs and result files under `tests/integration/results/` (or the
 `RESULTS_DIR` you provide). The combined `it09_mvp_smoke.sh` specifically checks that
 a job remains pending with zero workers, completes after a worker joins, two workers
-execute separate jobs concurrently, and the completed result is still queryable after
-a coordinator restart.
+execute separate jobs concurrently, and both workers send acknowledged heartbeats
+while idle and while those jobs run. It also checks that the completed result is
+still queryable after a coordinator restart.
 
 To run the combined smoke by itself after `make all`:
 

@@ -231,6 +231,11 @@ LqStatus executor_poll(Execution *execution, ExecutionResult *out) {
         if (execution->timeout_sec > 0U &&
             elapsed_ms >= (int64_t)execution->timeout_sec * 1000LL) {
             executor_cancel(execution);
+
+            snprintf(execution->result.error,
+                    LQ_ERROR_CAP,
+                    "execution timeout exceeded");
+
             *out = execution->result;
             return LQ_OK;
         }

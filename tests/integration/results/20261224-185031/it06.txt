@@ -1,0 +1,1 @@
+timeout_job_seconds=6.59

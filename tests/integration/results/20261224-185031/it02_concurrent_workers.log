@@ -1,0 +1,8 @@
+18:50:43 [it02_concurrent_workers] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:50:45 [it02_concurrent_workers] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:50:46 [it02_concurrent_workers] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:50:47 [it02_concurrent_workers] start worker worker-03: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-03 
+18:51:00 [it02_concurrent_workers] PASS: all six jobs completed
+18:51:00 [it02_concurrent_workers] PASS: at least two jobs ran at the same time (3 expected)
+18:51:00 [it02_concurrent_workers] PASS: total time under 25 s (a single worker needs 30 s)
+18:51:00 [it02_concurrent_workers] RESULT: all 3 checks passed

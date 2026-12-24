@@ -1,0 +1,26 @@
+test_id,test_name,automation_or_procedure,owners_to_coordinate,status,tested_sha,command,exit_code,evidence_path,notes
+TC01,Job submission,it01_submit_and_complete.sh,M5/M2,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC02,Worker registration,it01_submit_and_complete.sh,M3/M2,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC03,Job execution,it01_submit_and_complete.sh,M3/M2,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC04,Multiple workers,it02_concurrent_workers.sh,M3/M1,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC05,Atomic assignment,it03_atomic_assignment.sh,M2/M3,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC06,Heartbeat monitoring,Manual procedure in docs/test-plan.md,M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC07,Long-running job heartbeat,Manual procedure in docs/test-plan.md,M3,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC08,Worker crash detection,it04_worker_crash_recovery.sh,M2/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC09,Job reassignment,it04_worker_crash_recovery.sh,M2/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC10,Retry limit,it05_retry_limit.sh,M2/M3,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC11,Execution timeout and child cleanup,it06_execution_timeout.sh,M3,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC12,Stale completion,Manual raw-message procedure in docs/test-plan.md,M2/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC13,Coordinator restart,it07_coordinator_restart.sh,M1/M2/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC14,Invalid request and malformed replies,Manual raw-message procedure in docs/test-plan.md,M1/M5,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC15,Duplicate worker registration,Manual procedure in docs/test-plan.md,M2/M3,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC16,Database persistence,it07_coordinator_restart.sh,M2,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC17,Expired heartbeat,Manual raw-message procedure in docs/test-plan.md,M2/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC18,Resource cleanup,it06_execution_timeout.sh + manual resource sampling,M3/M1,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC19,Stale replies and expired sessions,Manual raw-message procedure in docs/test-plan.md,M2/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC20,Dropped assignment reply,Fault-injection proxy procedure in docs/test-plan.md,M1/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC21,Dropped completion reply,Fault-injection proxy procedure in docs/test-plan.md,M1/M2/M3,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC22,Oracle errors,Isolated-schema fault injection in docs/test-plan.md,M2/M1,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC23,Pagination boundaries,it10_pagination_boundaries.sh + isolated Oracle,M5/M2,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC24,Worker re-registration,Manual procedure in docs/test-plan.md,M2/M3/M4,Pending,,,,,Not executed in this checkout; update with actual evidence.
+TC25,Graceful shutdown,Manual lifecycle procedure in docs/test-plan.md,M1/M4/M2,Pending,,,,,Not executed in this checkout; update with actual evidence.

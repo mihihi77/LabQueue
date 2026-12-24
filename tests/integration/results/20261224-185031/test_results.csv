@@ -1,0 +1,10 @@
+test_id,command,exit_code,status,log
+it01_submit_and_complete,"bash ./it01_submit_and_complete.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it01_submit_and_complete.log"
+it02_concurrent_workers,"bash ./it02_concurrent_workers.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it02_concurrent_workers.log"
+it03_atomic_assignment,"bash ./it03_atomic_assignment.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it03_atomic_assignment.log"
+it04_worker_crash_recovery,"bash ./it04_worker_crash_recovery.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it04_worker_crash_recovery.log"
+it05_retry_limit,"bash ./it05_retry_limit.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it05_retry_limit.log"
+it06_execution_timeout,"bash ./it06_execution_timeout.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it06_execution_timeout.log"
+it07_coordinator_restart,"bash ./it07_coordinator_restart.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it07_coordinator_restart.log"
+it09_mvp_smoke,"bash ./it09_mvp_smoke.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it09_mvp_smoke.log"
+it10_pagination_boundaries,"bash ./it10_pagination_boundaries.sh",0,PASS,"/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it10_pagination_boundaries.log"

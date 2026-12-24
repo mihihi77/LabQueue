@@ -1,0 +1,15 @@
+tested_sha=c7a7e7ef79b2e873bb26cadb6b4dd09610f46670
+started_at=2026-12-24T18:50:31+07:00
+command=make test-integration
+host=han-nguyen-VMware-Virtual-Platform
+kernel=Linux 7.0.0-44-generic
+os=Ubuntu 26.04.1 LTS
+cpu=AMD Ryzen 7 8845HS w/ Radeon 780M Graphics
+logical_cpus=2
+memory_kb=5489228
+db_connect_string=127.0.0.1:1521/FREEPDB1
+labqueue_host=127.0.0.1
+labqueue_port=8080
+finished_at=2026-12-24T18:54:15+07:00
+failed_scripts=0
+result_csv=/mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/test_results.csv

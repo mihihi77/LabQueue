@@ -1,119 +1,79 @@
-# Benchmark plan
+# Benchmark plan and evidence
 
-Goal: measure how throughput and completion time change with the number of workers,
-and how quickly the system recovers from a worker crash.
+## Required experiments
 
-## Experiments
+Run E01–E06 on the same commit, host/VM, Oracle schema configuration, and workload
+settings. Use exactly 12 jobs per trial and repeat each experiment three times unless
+the team records a different trial count.
 
-Run the same workload with one, two and four workers.
-
-| Experiment | Workers | Number of jobs | Workload |
-|---|---|---|---|
+| Experiment | Workers | Jobs | Workload |
+|---|---:|---:|---|
 | E01 | 1 | 12 | Sleep 2 seconds |
 | E02 | 2 | 12 | Sleep 2 seconds |
 | E03 | 4 | 12 | Sleep 2 seconds |
-| E04 | 1 | 12 | Prime counting |
-| E05 | 2 | 12 | Prime counting |
-| E06 | 4 | 12 | Prime counting |
-| E07 | 2 | 1 | Sleep task with worker crash |
+| E04 | 1 | 12 | Prime counting, calibrated limit L |
+| E05 | 2 | 12 | Prime counting, same limit L |
+| E06 | 4 | 12 | Prime counting, same limit L |
+| E07 | 2 | 1 | Sleep task with worker crash; measured by `it04_worker_crash_recovery.sh` |
 
-## Workloads
+## Workloads and calibration
 
-- **Sleep (E01 to E03):** `./bin/client submit sleep --seconds 2`, 12 independent jobs.
-  Shows concurrent execution of waiting tasks.
-- **Prime counting (E04 to E06):** `./bin/client submit prime_count --limit <L>`,
-  12 jobs, the same `L` in all three experiments. Shows CPU-bound parallelism.
-  Calibrate `L` first: choose a value where one job takes about 2 s on one worker
-  (so it is comparable with the sleep workload), by running single jobs and reading
-  the time. Record `L`.
-- **E07:** `./bin/client submit sleep --seconds 20`, kill the worker that claimed it
-  (see the fault-injection test in the test plan).
+- E01–E03: submit 12 independent `sleep --seconds 2` jobs.
+- E04–E06: submit 12 `prime_count --limit L` jobs. Calibrate L on one worker so a
+  single job takes approximately two seconds. Use the identical L for E04, E05,
+  and E06. Record L in the environment file and raw CSV.
+- E07: submit `sleep --seconds 20`, kill the worker that owns the running attempt,
+  and measure failure detection and reassignment from the actual run. Do not copy
+  expected timing estimates into the results.
 
-Do not use the sleep speedup alone as evidence of improved computational performance:
-sleeping jobs need no CPU, so only the prime-counting result shows CPU parallelism.
+Do not interpret sleep speedup as CPU speedup: sleep jobs mostly wait. Prime-counting
+results are the CPU-bound comparison.
 
-## Performance metrics
+## Metrics
 
-| Metric | Formula / definition |
+| Metric | Calculation |
 |---|---|
-| Makespan | Time from first job submission to final job completion |
-| Throughput | Completed jobs / total execution time |
-| Speedup | Single-worker execution time / multi-worker execution time |
-| Parallel efficiency | Speedup / number of workers |
-| Failure detection latency | Failure detection time - crash time |
-| Reassignment latency | New assignment time - crash time |
-| Completion rate | Completed jobs / submitted jobs x 100% |
+| Makespan | Last terminal job observation minus time immediately before first submission |
+| Throughput | Completed jobs / makespan |
+| Completion rate | Completed jobs / submitted jobs × 100% |
+| Speedup | Median one-worker makespan / median N-worker makespan |
+| Parallel efficiency | Speedup / N |
+| Failure detection latency | Time worker is observed OFFLINE − worker kill time |
+| Reassignment latency | Time job is observed RUNNING on a different worker − worker kill time |
 
-## Theoretical baseline (sleep, 12 jobs x 2 s, ignoring overhead)
+`it08_performance.sh` records every raw trial in `benchmark.csv`, including failed and
+incomplete counts, completion rate, epoch timestamps, prime limit, and makespan.
+The summary script reports medians and ranges and excludes failed/incomplete trials
+from speedup calculations; those trials remain visible in the raw CSV and summary.
 
-| Workers | Theoretical makespan | Throughput |
-|---|---|---|
-| 1 | 24 s | 0.5 jobs/s |
-| 2 | 12 s | 1.0 jobs/s |
-| 4 | 6 s | 2.0 jobs/s |
+## Run procedure
 
-This is a baseline only. Real measurements include scheduling, polling (1 s job poll),
-networking and database overhead, so makespans will be longer.
+1. Start from a clean checkout/build of the tested SHA. Export credentials for a
+   dedicated, disposable Oracle schema; never use production credentials.
+2. Ensure the schema is initialized and coordinator/worker/client binaries are built.
+3. Calibrate `PRIME_LIMIT` and record hardware, CPU core count, memory, OS, worker
+   placement, DB version/location/pool settings, and relevant config values.
+4. Run E01–E06 using the same environment and SHA:
+   `RESULTS_DIR=tests/integration/results/bench-<unique-run> PRIME_LIMIT=<L> REPEATS=3 bash tests/integration/it08_performance.sh`
+5. Run E07 separately through `it04_worker_crash_recovery.sh` as part of
+   `make test-integration`; retain `it04_timeline.csv`, coordinator log, worker logs,
+   and JOB_ATTEMPTS evidence. If the job reassigns too quickly to observe PENDING,
+   record `not_observed`; do not invent a requeue timestamp.
+6. Summarize:
+   `python3 tests/integration/summarize_benchmark.py <results-dir>/benchmark.csv`
+7. Preserve every trial CSV and original log. Never overwrite an earlier results
+   directory; use a fresh unique directory for each run.
 
-## Results tables (empty)
+## Results
 
-Sleep workload (E01 to E03):
+No benchmark measurements are included in this plan. Populate the report only from
+the generated CSVs and actual E07 timeline. If a trial fails or does not finish,
+retain it and report it; do not silently discard it.
 
-| Workers | Makespan (s) | Throughput (jobs/s) | Speedup | Efficiency |
-|---|---|---|---|---|
-| 1 | TBD | TBD | 1.00 | 100% |
-| 2 | TBD | TBD | TBD | TBD |
-| 4 | TBD | TBD | TBD | TBD |
+## Environment record
 
-Prime-counting workload (E04 to E06), limit `L` = TBD:
-
-| Workers | Makespan (s) | Throughput (jobs/s) | Speedup | Efficiency |
-|---|---|---|---|---|
-| 1 | TBD | TBD | 1.00 | 100% |
-| 2 | TBD | TBD | TBD | TBD |
-| 4 | TBD | TBD | TBD | TBD |
-
-Raw runs (repeat each experiment at least three times if time permits; report the
-median and the range):
-
-| Experiment | Run | Makespan (s) | Completed / submitted |
-|---|---|---|---|
-| E01 | 1 | TBD | TBD |
-| E01 | 2 | TBD | TBD |
-| E01 | 3 | TBD | TBD |
-| (repeat for E02 to E06) | | | |
-
-Crash experiment (E07):
-
-| Run | Crash time | Detection latency (s) | Reassignment latency (s) | Completed? |
-|---|---|---|---|---|
-| 1 | TBD | TBD | TBD | TBD |
-
-## Procedure
-
-1. Start the coordinator, then exactly N workers; wait until `./bin/client workers` shows all N as IDLE.
-2. Submit the 12 jobs back to back from one script; record the start time just before the first submit.
-3. Poll `./bin/client jobs` every 0.5 s until no job is PENDING or RUNNING; record the end time.
-4. Check that all 12 jobs are COMPLETED (completion rate 100%), then compute the metrics.
-5. Reset between runs (clean job table or note the first job ID) and wait for workers to be IDLE.
-
-Measurement limits: the end time has about 0.5 s resolution (polling), and client
-commands add process start-up time. If M2 adds submission and completion timestamps
-to the database, use those instead.
-
-## Record during experiments
-
-| Item | Value |
-|---|---|
-| Hardware / VM model | |
-| CPU model and number of cores | |
-| Memory | |
-| Worker placement (same host or separate hosts) | |
-| Coordinator and database placement | |
-| Database configuration (version, location, pool size) | |
-| Config values (heartbeat, timeout, poll interval) | 3 s, 9 s, 1 s unless changed |
-| Prime limit `L` | |
-| Date and git commit | |
-
-With fewer CPU cores than workers, E05 and E06 cannot reach linear speedup; record
-the core count so the result can be interpreted correctly.
+`it08_performance.sh` automatically records the tested SHA, timestamp, repeat count,
+job count, prime limit, CPU model/count, memory, and DB connect-string identifier
+(not credentials). Add manually: VM/hardware model, OS image, Oracle version and
+placement, worker placement, DB pool configuration, and any non-default heartbeat,
+worker-timeout, monitor, or job-poll settings.

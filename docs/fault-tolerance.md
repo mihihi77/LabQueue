@@ -17,11 +17,10 @@
 
 ### Algorithm 1: Periodic Monitoring
 ```text
-function monitor_check_timeouts(now):
-    if (now - last_recovery_check) >= check_interval_sec:
-        m2_recover_expired_jobs(now)
-        last_recovery_check = now
+function monitor_thread_main():
+    wait for MONITOR_INTERVAL_SEC (or stop signal)
+    recovery_scan(db, &stats)
 
 function on_coordinator_restart():
-    m2_recover_on_restart()
+    recovery_on_startup(db, &stats)
 ```

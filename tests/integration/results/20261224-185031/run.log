@@ -1,0 +1,98 @@
+18:50:32 [it01_submit_and_complete] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:50:34 [it01_submit_and_complete] PASS: submit returned a job ID
+18:50:34 [it01_submit_and_complete] PASS: job is PENDING before any worker exists
+18:50:34 [it01_submit_and_complete] PASS: pending job shows no worker
+18:50:34 [it01_submit_and_complete] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:50:35 [it01_submit_and_complete] PASS: worker-01 is registered and not OFFLINE
+18:50:35 [it01_submit_and_complete] PASS: limit 10 job reached COMPLETED
+18:50:35 [it01_submit_and_complete] PASS: limit 10 result is {"count":4}
+18:50:36 [it01_submit_and_complete] PASS: completed on the first attempt
+18:50:37 [it01_submit_and_complete] PASS: prime_count 10 -> {"count":4}
+18:50:38 [it01_submit_and_complete] PASS: prime_count 100 -> {"count":25}
+18:50:40 [it01_submit_and_complete] PASS: prime_count 1000 -> {"count":168}
+18:50:41 [it01_submit_and_complete] PASS: prime_count 10000 -> {"count":1229}
+18:50:42 [it01_submit_and_complete] PASS: prime_count 100000 -> {"count":9592}
+18:50:42 [it01_submit_and_complete] RESULT: all 12 checks passed
+18:50:43 [it02_concurrent_workers] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:50:45 [it02_concurrent_workers] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:50:46 [it02_concurrent_workers] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:50:47 [it02_concurrent_workers] start worker worker-03: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-03 
+18:51:00 [it02_concurrent_workers] PASS: all six jobs completed
+18:51:00 [it02_concurrent_workers] PASS: at least two jobs ran at the same time (3 expected)
+18:51:00 [it02_concurrent_workers] PASS: total time under 25 s (a single worker needs 30 s)
+18:51:00 [it02_concurrent_workers] RESULT: all 3 checks passed
+18:51:00 [it03_atomic_assignment] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:51:02 [it03_atomic_assignment] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:51:03 [it03_atomic_assignment] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:52:09 [it03_atomic_assignment] PASS: all 20 jobs completed with exactly one attempt (no double claim)
+18:52:09 [it03_atomic_assignment] RESULT: all 1 checks passed
+18:52:09 [it04_worker_crash_recovery] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:52:11 [it04_worker_crash_recovery] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:52:13 [it04_worker_crash_recovery] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:52:14 [it04_worker_crash_recovery] PASS: a worker claimed the job
+18:52:14 [it04_worker_crash_recovery] kill worker worker-02 (signal KILL)
+18:52:43 [it04_worker_crash_recovery] PASS: crashed worker was marked OFFLINE
+18:52:43 [it04_worker_crash_recovery] PASS: failure detected within 15 s of the crash (about 6 to 10 s expected)
+18:52:43 [it04_worker_crash_recovery] PASS: job was assigned again (Attempts >= 2)
+18:52:43 [it04_worker_crash_recovery] PASS: job finished COMPLETED after the crash
+18:52:43 [it04_worker_crash_recovery] PASS: job was finished by the other worker
+18:52:43 [it04_worker_crash_recovery] timeline written to /mnt/hgfs/VMWare_Share/LabQueue-feature-client/tests/integration/results/20261224-185031/it04_timeline.csv; also keep coordinator.log and the attempt history as evidence
+18:52:44 [it04_worker_crash_recovery] RESULT: all 6 checks passed
+18:52:44 [it05_retry_limit] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:52:46 [it05_retry_limit] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:52:48 [it05_retry_limit] PASS: job ended FAILED
+18:52:48 [it05_retry_limit] PASS: exactly three attempts (1 + 2 retries)
+18:52:48 [it05_retry_limit] PASS: latest error message is shown
+18:52:50 [it05_retry_limit] PASS: --retries 0 gives a single attempt
+18:52:50 [it05_retry_limit] RESULT: all 4 checks passed
+18:52:50 [it06_execution_timeout] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:52:52 [it06_execution_timeout] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:53:00 [it06_execution_timeout] PASS: job ended FAILED
+18:53:00 [it06_execution_timeout] PASS: failure came after about the 5 s limit, well before 20 s
+18:53:00 [it06_execution_timeout] PASS: error message mentions the timeout
+18:53:00 [it06_execution_timeout] PASS: worker has no leftover child process
+18:53:00 [it06_execution_timeout] RESULT: all 4 checks passed
+18:53:00 [it07_coordinator_restart] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:53:02 [it07_coordinator_restart] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:53:10 [it07_coordinator_restart] stop coordinator (kill -KILL)
+18:53:10 [it07_coordinator_restart] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:53:12 [it07_coordinator_restart] PASS: completed job keeps its result after the restart
+18:53:12 [it07_coordinator_restart] PASS: completed result is {"count":168}
+18:53:12 [it07_coordinator_restart] PASS: unfinished job still exists after the restart
+18:53:35 [it07_coordinator_restart] PASS: unfinished job reached a final state (COMPLETED expected, FAILED if retries ran out)
+18:53:35 [it07_coordinator_restart] final state of the interrupted job: COMPLETED
+18:53:35 [it07_coordinator_restart] RESULT: all 4 checks passed
+18:53:35 [it09_mvp_smoke] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:53:37 [it09_mvp_smoke] PASS: submission succeeds while zero workers are registered
+18:53:37 [it09_mvp_smoke] PASS: job remains PENDING with zero workers
+18:53:38 [it09_mvp_smoke] PASS: zero-worker job has not been attempted
+18:53:38 [it09_mvp_smoke] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:53:39 [it09_mvp_smoke] PASS: queued job completes after a worker registers
+18:53:39 [it09_mvp_smoke] PASS: prime_count result is {"count":4}
+18:53:39 [it09_mvp_smoke] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:53:45 [it09_mvp_smoke] PASS: worker-01 heartbeat acknowledged while idle
+18:53:45 [it09_mvp_smoke] PASS: worker-02 heartbeat acknowledged while idle
+18:53:45 [it09_mvp_smoke] PASS: both concurrent jobs were accepted
+18:53:46 [it09_mvp_smoke] PASS: two jobs were observed RUNNING concurrently
+18:53:51 [it09_mvp_smoke] PASS: worker-01 heartbeat acknowledged while busy
+18:53:52 [it09_mvp_smoke] PASS: worker-02 heartbeat acknowledged while busy
+18:53:52 [it09_mvp_smoke] PASS: both jobs remained RUNNING through busy heartbeat checks
+18:54:07 [it09_mvp_smoke] PASS: both concurrent jobs completed
+18:54:07 [it09_mvp_smoke] kill worker worker-01 (signal TERM)
+18:54:07 [it09_mvp_smoke] kill worker worker-02 (signal TERM)
+18:54:07 [it09_mvp_smoke] stop coordinator (kill -KILL)
+18:54:07 [it09_mvp_smoke] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:54:09 [it09_mvp_smoke] PASS: job is still COMPLETED after restart
+18:54:09 [it09_mvp_smoke] PASS: prime_count result survives restart
+18:54:10 [it09_mvp_smoke] RESULT: all 15 checks passed
+18:54:10 [it10_pagination_boundaries] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:54:14 [it10_pagination_boundaries] PASS: jobs first test page returns exactly one row
+18:54:14 [it10_pagination_boundaries] PASS: jobs final test page returns exactly one row
+18:54:14 [it10_pagination_boundaries] PASS: jobs page beyond test rows is empty
+18:54:14 [it10_pagination_boundaries] PASS: jobs maximum page returns twenty test rows
+18:54:14 [it10_pagination_boundaries] PASS: jobs maximum valid offset returns an empty page
+18:54:14 [it10_pagination_boundaries] PASS: jobs limit zero is rejected with exit 2
+18:54:14 [it10_pagination_boundaries] PASS: jobs limit above maximum is rejected with exit 2
+18:54:14 [it10_pagination_boundaries] PASS: jobs offset above maximum is rejected with exit 2
+18:54:14 [it10_pagination_boundaries] could not count existing workers
+18:54:15 [it10_pagination_boundaries] RESULT: all 8 checks passed

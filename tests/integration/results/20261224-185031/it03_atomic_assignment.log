@@ -1,0 +1,5 @@
+18:51:00 [it03_atomic_assignment] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:51:02 [it03_atomic_assignment] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:51:03 [it03_atomic_assignment] start worker worker-02: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-02 
+18:52:09 [it03_atomic_assignment] PASS: all 20 jobs completed with exactly one attempt (no double claim)
+18:52:09 [it03_atomic_assignment] RESULT: all 1 checks passed

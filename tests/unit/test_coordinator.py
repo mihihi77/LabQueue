@@ -93,6 +93,17 @@ def test_routes(port):
         port, "ACK", "JOB_FAILED", "failure", **worker, job_id=JOB, attempt_id=ATTEMPT,
         error="scripted failure",
     )
+    for message_type, body in (
+        ("JOB_COMPLETE", {"result": '{"count":4}'}),
+        ("JOB_FAILED", {"error": "scripted failure"}),
+    ):
+        stale = expect(port, "ERROR", message_type, "stale-report", **worker,
+                       job_id=JOB, attempt_id="superseded", **body)
+        assert stale["code"] == -5, stale
+        db_error = expect(port, "ERROR", message_type, "report-db-error",
+                          worker_id="db-error", session_id=SESSION,
+                          job_id=JOB, attempt_id=ATTEMPT, **body)
+        assert db_error["code"] == -3, db_error
     job = expect(port, "ACK", "GET_STATUS", "query", job_id=JOB)["job"]
     assert job["status"] == "PENDING" and job["payload"] == {}
     assert expect(port, "ERROR", "GET_STATUS", "missing", job_id="missing")["code"] == -4
@@ -156,6 +167,16 @@ def test_draining(proc, port):
         held.sendall(request[:10])
         expect(port, "ACK", "HEARTBEAT", "accepted", worker_id="worker-1", session_id=SESSION)
         proc.terminate()
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            try:
+                with connect(port):
+                    pass
+            except ConnectionRefusedError:
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("coordinator still accepts connections while draining")
         held.sendall(request[10:])
         assert reply_from(held)["request_id"] == "draining"
     assert proc.wait(timeout=4) == 0
@@ -180,6 +201,14 @@ def main(executable):
             timeout=5,
         )
         assert result.returncode == 1 and diagnostic in result.stderr, result
+    result = subprocess.run(
+        [executable, "--port", str(port)],
+        env={**env, "DB_CONNECT_STRING": "mock-recovery-signal"},
+        capture_output=True,
+        timeout=5,
+    )
+    assert result.returncode == 0 and b"mock: database closed" in result.stderr, result
+    env["DB_CONNECT_STRING"] = "mock-shutdown-signal"
     with tempfile.TemporaryFile(mode="w+b") as logs:
         with subprocess.Popen([executable, "--port", str(port)], env=env, stderr=logs) as proc:
             try:
@@ -203,6 +232,7 @@ def main(executable):
         logs.seek(0)
         output = logs.read().decode()
         assert "event=JOB_COMPLETE" in output and SESSION not in output
+        assert "mock: database closed" in output
     print("Coordinator mock tests passed.")
 
 

@@ -1,0 +1,10 @@
+18:53:00 [it07_coordinator_restart] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:53:02 [it07_coordinator_restart] start worker worker-01: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/worker --id worker-01 
+18:53:10 [it07_coordinator_restart] stop coordinator (kill -KILL)
+18:53:10 [it07_coordinator_restart] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:53:12 [it07_coordinator_restart] PASS: completed job keeps its result after the restart
+18:53:12 [it07_coordinator_restart] PASS: completed result is {"count":168}
+18:53:12 [it07_coordinator_restart] PASS: unfinished job still exists after the restart
+18:53:35 [it07_coordinator_restart] PASS: unfinished job reached a final state (COMPLETED expected, FAILED if retries ran out)
+18:53:35 [it07_coordinator_restart] final state of the interrupted job: COMPLETED
+18:53:35 [it07_coordinator_restart] RESULT: all 4 checks passed

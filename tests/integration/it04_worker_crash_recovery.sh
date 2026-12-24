@@ -24,23 +24,33 @@ kill_worker "$victim" KILL
 
 t_detect=""; t_requeue=""; t_reassign=""; t_done=""
 if [ "$DRY" != 1 ]; then
-    deadline=$(awk -v n="$t_kill" 'BEGIN { print n + 120 }')
+    deadline=$(awk -v n="$t_kill" 'BEGIN { printf "%.9f", n + 120 }')
     while awk -v n="$(now)" -v d="$deadline" 'BEGIN { exit !(n < d) }'; do
         [ -z "$t_detect" ] && [ "$(worker_status "$victim")" = OFFLINE ] && t_detect=$(now)
         status=$(job_field "$id" Status)
         attempts=$(job_field "$id" Attempts)
         [ -z "$t_requeue" ] && [ -n "$t_detect" ] && [ "$status" = PENDING ] && t_requeue=$(now)
-        [ -z "$t_reassign" ] && [ "${attempts:-1}" -ge 2 ] && t_reassign=$(now)
+        current_worker=$(job_field "$id" Worker)
+        [ -z "$t_reassign" ] && [ "$status" = RUNNING ] && \
+            [ -n "$current_worker" ] && [ "$current_worker" != "$victim" ] && t_reassign=$(now)
         [ "$status" = COMPLETED ] && { t_done=$(now); break; }
         sleep 0.5
     done
 fi
 if [ "$DRY" != 1 ]; then
+    # Reassignment is recorded only after the job is RUNNING on a different worker;
+    # an incremented attempt counter alone is not proof of a successful assignment.
     {
-        echo "event,seconds_after_kill"
-        for pair in "detected:$t_detect" "requeued:$t_requeue" "reassigned:$t_reassign" "completed:$t_done"; do
+        echo "event,epoch_seconds,seconds_after_kill"
+        printf 'worker_killed,%s,0.000\n' "$t_kill"
+        for pair in "failure_detected:$t_detect" "job_requeued:$t_requeue" \
+                    "job_reassigned:$t_reassign" "job_completed:$t_done"; do
             name=${pair%%:*}; value=${pair#*:}
-            [ -n "$value" ] && echo "$name,$(elapsed "$t_kill" "$value")" || echo "$name,not_observed"
+            if [ -n "$value" ]; then
+                printf '%s,%s,%s\n' "$name" "$value" "$(elapsed "$t_kill" "$value")"
+            else
+                printf '%s,not_observed,not_observed\n' "$name"
+            fi
         done
     } >"$RESULTS_DIR/it04_timeline.csv"
 fi

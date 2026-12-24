@@ -18,7 +18,7 @@ COMMON_SOURCES := src/common/network.c src/common/protocol.c $(wildcard src/comm
 TASK_SOURCES := src/tasks/tasks.c src/tasks/prime.c src/tasks/sleep.c src/tasks/fail.c
 COORDINATOR_CORE := src/coordinator/main.c src/coordinator/server.c \
     src/coordinator/registry.c src/coordinator/dispatch.c $(COMMON_SOURCES)
-COORDINATOR_HEADERS := src/coordinator/dispatch.h $(COMMON_HEADERS)
+COORDINATOR_HEADERS := src/coordinator/dispatch.h src/coordinator/server_internal.h $(COMMON_HEADERS)
 DATABASE_HEADERS := src/database/database_internal.h
 COORDINATOR_SOURCES := $(COORDINATOR_CORE) src/coordinator/scheduler.c src/coordinator/monitor.c \
     src/coordinator/recovery.c src/database/database.c $(TASK_SOURCES)
@@ -30,7 +30,6 @@ CLIENT_HEADERS := src/client/client_support.h
 UNIT_TESTS ?= bin/test_network bin/test_protocol
 INTEGRATION_RUNNER ?= tests/integration/run_all.sh
 PYTHON ?= python3
-MOCK_CONTRACTS := tests/support/coordinator_contracts
 MOCK_SOURCES := $(COORDINATOR_CORE) tests/support/mock_coordinator_dependencies.c
 
 .PHONY: all coordinator worker client poc-oracle poc-executor check-headers test test-coordinator test-worker test-integration clean
@@ -72,10 +71,8 @@ bin/test_protocol: tests/unit/test_protocol.c src/common/network.c src/common/pr
     include/network.h include/protocol.h include/config.h include/models.h $(COMMON_HEADERS) | bin
 	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) -Wl,--wrap=net_connect_until $(filter %.c,$^) -o $@ $(CJSON_LIBS) $(LDLIBS)
 
-bin/coordinator-mock: $(MOCK_SOURCES) $(wildcard $(MOCK_CONTRACTS)/*.h) \
-    include/config.h include/database.h include/models.h include/network.h include/protocol.h include/scheduler.h \
-    include/registry.h include/server.h $(COORDINATOR_HEADERS) | bin
-	$(CC) -I$(MOCK_CONTRACTS) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) $(MOCK_SOURCES) -o $@ $(CJSON_LIBS) $(LDLIBS)
+bin/coordinator-mock: $(MOCK_SOURCES) $(PUBLIC_HEADERS) $(COORDINATOR_HEADERS) | bin
+	$(CC) $(PROJECT_CPPFLAGS) $(CPPFLAGS) $(CJSON_CFLAGS) $(CFLAGS) $(THREAD_FLAGS) $(LDFLAGS) $(MOCK_SOURCES) -o $@ $(CJSON_LIBS) $(LDLIBS)
 
 bin:
 	mkdir -p $@

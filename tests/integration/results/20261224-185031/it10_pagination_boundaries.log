@@ -1,0 +1,11 @@
+18:54:10 [it10_pagination_boundaries] start coordinator: /mnt/hgfs/VMWare_Share/LabQueue-feature-client/bin/coordinator --port 8080
+18:54:14 [it10_pagination_boundaries] PASS: jobs first test page returns exactly one row
+18:54:14 [it10_pagination_boundaries] PASS: jobs final test page returns exactly one row
+18:54:14 [it10_pagination_boundaries] PASS: jobs page beyond test rows is empty
+18:54:14 [it10_pagination_boundaries] PASS: jobs maximum page returns twenty test rows
+18:54:14 [it10_pagination_boundaries] PASS: jobs maximum valid offset returns an empty page
+18:54:14 [it10_pagination_boundaries] PASS: jobs limit zero is rejected with exit 2
+18:54:14 [it10_pagination_boundaries] PASS: jobs limit above maximum is rejected with exit 2
+18:54:14 [it10_pagination_boundaries] PASS: jobs offset above maximum is rejected with exit 2
+18:54:14 [it10_pagination_boundaries] could not count existing workers
+18:54:15 [it10_pagination_boundaries] RESULT: all 8 checks passed

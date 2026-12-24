@@ -237,3 +237,27 @@ This is a planned Phase 4 experiment and does not need to run today.
 
 Passing mock-based tests says nothing about the real coordinator: no TC result above may
 be recorded as Pass until it has run against the real system.
+
+## Phase 4 coverage additions (TC19–TC25)
+
+These cases close the Phase 4 gaps identified in the M5 handoff. They cross module
+boundaries; coordinate execution with the named owners. Do not mark a case Pass from
+a dry run, mock-only test, or an expected log sequence. Record the tested SHA,
+environment, command, exit code, timestamped logs, and relevant database rows.
+
+| ID | Coverage / owners | Procedure | Expected result | Current result |
+|---|---|---|---|---|
+| TC19 | Stale replies and expired sessions (M2/M3/M4) | After a worker session expires and its attempt is recovered, replay a heartbeat and a `JOB_COMPLETE` for the old session/attempt using the captured IDs. | Both stale operations are rejected (`LQ_ERR_STALE` where applicable); worker remains OFFLINE; current job state/result and newer attempt remain unchanged. | Pending — requires isolated Oracle + raw message injection |
+| TC20 | Dropped assignment reply (M1/M3/M4) | Use a fault-injection TCP proxy to forward `ASSIGN_JOB` to a worker, then drop the coordinator reply. Observe worker session and attempt state, then inspect job history. | Worker follows the agreed ambiguous-RPC policy (ends the uncertain session and does not execute an unacknowledged assignment); no second active attempt is created. Confirm exact policy with M3/M4 before marking Pass. | Pending — requires fault proxy and owner agreement |
+| TC21 | Dropped completion reply (M1/M2/M3) | Forward `JOB_COMPLETE` to the coordinator and drop its reply. Observe worker behavior, then query job and attempt history after recovery/reconnect. | No duplicate completion or conflicting active attempt; the persisted terminal result is retained, or the documented retry/recovery path converges without losing the job. Confirm exact policy with M2/M3. | Pending — requires fault proxy + Oracle |
+| TC22 | Oracle errors (M2/M1) | In an isolated test schema, inject a controlled database failure for a request (for example, revoke a test-only required privilege or use an invalid test object); issue a client request, then restore the schema. | Coordinator reports a database error without crashing; transaction is rolled back; subsequent healthy request succeeds. Preserve Oracle error and coordinator logs. | Pending — requires dedicated schema and M2 |
+| TC23 | Pagination boundaries (M5/M2) | Run `tests/integration/it10_pagination_boundaries.sh` against the production RPC and isolated Oracle schema. | Jobs and workers return correct populated/empty pages; maximum valid offset and page size work; limit 0, limit above maximum, and offset above maximum exit 2. | Pending — script added; live run required |
+| TC24 | Worker re-registration (M2/M3/M4) | Register a worker, expire/mark its session OFFLINE, then start a process with the same worker ID. Also attempt duplicate registration while the original session is active. | OFFLINE worker can re-register with a new session; active duplicate is rejected; old session remains fenced and cannot heartbeat or complete work. | Pending — requires isolated Oracle |
+| TC25 | Graceful shutdown (M1/M4/M2) | Send SIGTERM while idle, while a request handler is active, and while monitor recovery scan is in flight. Restart and query persisted state. | Listener stops accepting new work; active handlers drain; monitor joins before DB close; no hang/crash; persisted jobs remain queryable. | Pending — coordinate M1/M2/M4 |
+
+### TC01–TC25 evidence status
+
+`tests/integration/tc_matrix.csv` is the run ledger. Its initial statuses are Pending
+because this checkout does not contain verified Phase 4 live-run evidence. Update each
+row only after executing the corresponding test against the intended environment.
+Record Fail separately from Blocked; include the results-directory artifact path.

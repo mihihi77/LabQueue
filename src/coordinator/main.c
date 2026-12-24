@@ -10,7 +10,7 @@
 #include "database.h"
 #include "monitor.h"
 #include "recovery.h"
-#include "server.h"
+#include "server_internal.h"
 
 static bool parse_port(const char *text, uint16_t *port)
 {
@@ -37,6 +37,49 @@ static int fail(const char *operation, LqStatus status)
     return EXIT_FAILURE;
 }
 
+static int run_coordinator(const DbConfig *config, uint16_t port)
+{
+    if (server_stop_requested()) {
+        return EXIT_SUCCESS;
+    }
+
+    Db *db = NULL;
+    Monitor *monitor = NULL;
+    const char *operation = "opening the database";
+    LqStatus status = db_open(&db, config);
+    if (status != LQ_OK) {
+        return fail(operation, status);
+    }
+    if (server_stop_requested()) {
+        goto cleanup;
+    }
+
+    RecoveryStats recovered = {0};
+    operation = "startup recovery";
+    status = recovery_on_startup(db, &recovered);
+    if (status != LQ_OK || server_stop_requested()) {
+        goto cleanup;
+    }
+    if (recovered.workers_offline || recovered.jobs_requeued || recovered.jobs_failed) {
+        fprintf(stderr, "coordinator: startup recovery workers_offline=%zu jobs_requeued=%zu jobs_failed=%zu\n",
+                recovered.workers_offline, recovered.jobs_requeued, recovered.jobs_failed);
+    }
+
+    operation = "starting the monitor";
+    status = monitor_start(db, &monitor);
+    if (status == LQ_OK) {
+        operation = "serving requests";
+        status = server_serve(db, port);
+    }
+
+cleanup:
+    if (monitor != NULL) {
+        monitor_stop(monitor);
+    }
+    db_close(db);
+    return status == LQ_OK ? EXIT_SUCCESS : fail(operation, status);
+}
+
 int main(int argc, char **argv)
 {
     uint16_t port = DEFAULT_PORT;
@@ -61,30 +104,12 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    Db *db = NULL;
-    LqStatus status = db_open(&db, &config);
+    ServerSignalHandlers handlers;
+    LqStatus status = server_install_signal_handlers(&handlers);
     if (status != LQ_OK) {
-        return fail("opening the database", status);
+        return fail("installing shutdown handlers", status);
     }
-    RecoveryStats recovered = {0};
-    status = recovery_on_startup(db, &recovered);
-    if (status != LQ_OK) {
-        db_close(db);
-        return fail("startup recovery", status);
-    }
-    if (recovered.workers_offline || recovered.jobs_requeued || recovered.jobs_failed) {
-        fprintf(stderr, "coordinator: startup recovery workers_offline=%zu jobs_requeued=%zu jobs_failed=%zu\n",
-                recovered.workers_offline, recovered.jobs_requeued, recovered.jobs_failed);
-    }
-    Monitor *monitor = NULL;
-    status = monitor_start(db, &monitor);
-    if (status != LQ_OK) {
-        db_close(db);
-        return fail("starting the monitor", status);
-    }
-
-    status = server_run(db, port);
-    monitor_stop(monitor);
-    db_close(db);
-    return status == LQ_OK ? EXIT_SUCCESS : fail("serving requests", status);
+    int result = run_coordinator(&config, port);
+    server_restore_signal_handlers(&handlers);
+    return result;
 }

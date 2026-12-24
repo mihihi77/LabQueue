@@ -10,11 +10,11 @@ Run commands from the repository root. The shell examples use Bash. Install a C1
 
 ~~~bash
 git switch feature/coordinator
-make check-headers CPPFLAGS=-Itests/support/coordinator_contracts
+make check-headers
 make test CFLAGS='-std=c17 -Wall -Wextra -Wpedantic -Werror -g'
 ~~~
 
-`make test` runs the transport, protocol, and mock coordinator suites. Use `make test-coordinator` to run the coordinator suite alone. It uses the real coordinator code with scripted dependencies and checks all nine routes, malformed input, frame limits, error replies, pagination, the connection cap, and draining. It uses local sockets and no Oracle connection.
+`make test` runs the transport, protocol, and mock coordinator suites. Use `make test-coordinator` to run the coordinator suite alone. It uses the real coordinator code with scripted dependencies and checks all nine routes, malformed input, frame limits, error replies, pagination, and the connection cap. Shutdown coverage includes termination during startup recovery, draining an accepted connection, and a second signal during monitor cleanup. It uses local sockets and no Oracle connection.
 
 For a manual mock run, start the coordinator:
 

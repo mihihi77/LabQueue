@@ -5,20 +5,23 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "database.h"
-#include "coordinator_contracts/monitor.h"
-#include "coordinator_contracts/recovery.h"
-#include "coordinator_contracts/tasks.h"
+#include "monitor.h"
+#include "recovery.h"
 #include "scheduler.h"
+#include "tasks.h"
 
 struct Db {
     bool recovered;
     bool monitoring;
     bool fail_recovery;
     bool fail_monitor;
+    bool signal_during_recovery;
+    bool signal_during_shutdown;
 };
 struct Monitor { Db *db; };
 
@@ -33,6 +36,8 @@ LqStatus db_open(Db **out, const DbConfig *config)
     assert(config->username != NULL && config->password != NULL && config->connect_string != NULL);
     mock_db.fail_recovery = strcmp(config->connect_string, "mock-recovery-error") == 0;
     mock_db.fail_monitor = strcmp(config->connect_string, "mock-monitor-error") == 0;
+    mock_db.signal_during_recovery = strcmp(config->connect_string, "mock-recovery-signal") == 0;
+    mock_db.signal_during_shutdown = strcmp(config->connect_string, "mock-shutdown-signal") == 0;
     *out = &mock_db;
     return LQ_OK;
 }
@@ -40,6 +45,9 @@ LqStatus db_open(Db **out, const DbConfig *config)
 void db_close(Db *db)
 {
     assert(db == &mock_db && !db->monitoring);
+    if (db->signal_during_recovery || db->signal_during_shutdown) {
+        fputs("mock: database closed\n", stderr);
+    }
 }
 
 LqStatus recovery_on_startup(Db *db, RecoveryStats *out)
@@ -49,6 +57,9 @@ LqStatus recovery_on_startup(Db *db, RecoveryStats *out)
     if (db->fail_recovery) {
         return LQ_ERR_DATABASE;
     }
+    if (db->signal_during_recovery) {
+        assert(raise(SIGTERM) == 0);
+    }
     db->recovered = true;
     return LQ_OK;
 }
@@ -56,6 +67,7 @@ LqStatus recovery_on_startup(Db *db, RecoveryStats *out)
 LqStatus monitor_start(Db *db, Monitor **out)
 {
     assert(db->recovered && !db->monitoring);
+    assert(!db->signal_during_recovery);
     if (db->fail_monitor) {
         *out = NULL;
         return LQ_ERR_INTERNAL;
@@ -69,6 +81,9 @@ LqStatus monitor_start(Db *db, Monitor **out)
 void monitor_stop(Monitor *monitor)
 {
     assert(monitor == &mock_monitor && monitor->db->monitoring);
+    if (monitor->db->signal_during_shutdown) {
+        assert(raise(SIGINT) == 0);
+    }
     monitor->db->monitoring = false;
 }
 
@@ -145,6 +160,9 @@ LqStatus db_complete_job(Db *db, const WorkerSession *session, const char *jid, 
                          const char *result)
 {
     assert(strcmp(result, "{\"count\":4}") == 0);
+    if (strcmp(session->worker_id, "db-error") == 0) {
+        return LQ_ERR_DATABASE;
+    }
     return db_update_heartbeat(db, session) == LQ_OK &&
            strcmp(jid, job_id) == 0 && strcmp(aid, attempt_id) == 0 ? LQ_OK : LQ_ERR_STALE;
 }

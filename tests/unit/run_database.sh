@@ -29,12 +29,44 @@ WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 SET ECHO OFF VERIFY OFF
 ALTER SESSION SET CONTAINER = FREEPDB1;
 CREATE USER $DB_USER IDENTIFIED BY "$DB_PASSWORD" DEFAULT TABLESPACE USERS QUOTA 32M ON USERS;
-GRANT CREATE SESSION, CREATE TABLE TO $DB_USER;
+GRANT CREATE SESSION, CREATE TABLE, CREATE TRIGGER TO $DB_USER;
 CONNECT $DB_USER/"$DB_PASSWORD"@//localhost:1521/FREEPDB1
 SQL
     cat sql/schema.sql
     printf '\n'
     cat sql/indexes.sql
+
+    printf '\n'
+    cat <<'SQL'
+CREATE OR REPLACE TRIGGER lq_tc22_fault
+BEFORE UPDATE OF status ON jobs
+FOR EACH ROW
+BEGIN
+    IF :NEW.status = 'COMPLETED'
+       AND :NEW.result IS NOT NULL
+       AND DBMS_LOB.SUBSTR(:NEW.result, 100, 1)
+           = '{"tc22_fault":true}'
+    THEN
+        RAISE_APPLICATION_ERROR(
+            -20922, 'TC22 injected database failure');
+    END IF;
+END;
+/
+SHOW ERRORS TRIGGER lq_tc22_fault
+DECLARE
+    n NUMBER;
+BEGIN
+    SELECT COUNT(*) INTO n FROM user_objects
+    WHERE object_name = 'LQ_TC22_FAULT'
+      AND object_type = 'TRIGGER'
+      AND status = 'VALID';
+    IF n <> 1 THEN
+        RAISE_APPLICATION_ERROR(-20923, 'TC22 trigger invalid');
+    END IF;
+END;
+/
+SQL
+
     printf '\nEXIT SUCCESS\n'
 } | sudo docker exec -i "$container" sqlplus -s -L '/ as sysdba'
 echo "Isolated test schema: $DB_USER (retained for inspection)"

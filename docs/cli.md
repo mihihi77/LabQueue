@@ -207,8 +207,7 @@ any failure   ERROR {"code": <LqStatus, negative>, "message": "..."}
 ```
 
 `count` must be present (Phase 2: "parse jobs[] and count"). It is taken as the number of
-entries on this page; if it differs from the array length the client prints a warning to
-stderr and shows the entries it received.
+entries on this page; if it differs from the array length the client rejects the reply as a protocol error and exits 1.
 
 ## Open questions for the team
 

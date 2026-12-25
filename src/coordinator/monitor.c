@@ -28,27 +28,33 @@ static void *monitor_thread_main(void *arg) {
             break;
         }
 
-        /* Use CLOCK_REALTIME on Windows (MinGW) and CLOCK_MONOTONIC on POSIX */
         struct timespec deadline;
 #ifdef _WIN32
-        clock_gettime(CLOCK_REALTIME, &deadline);
+        const clockid_t clock_id = CLOCK_REALTIME;
 #else
-        clock_gettime(CLOCK_MONOTONIC, &deadline);
+        const clockid_t clock_id = CLOCK_MONOTONIC;
 #endif
+        if (clock_gettime(clock_id, &deadline) != 0) {
+            int error = errno;
+            pthread_mutex_unlock(&m->mutex);
+            fprintf(stderr, "[monitor] clock_gettime failed with errno=%d\n", error);
+            return NULL;
+        }
         deadline.tv_sec += MONITOR_INTERVAL_SEC;
 
-        while (!m->stop) {
-            int rc = pthread_cond_timedwait(&m->cond, &m->mutex, &deadline);
-            if (rc == ETIMEDOUT) {
-                break;
-            }
+        int rc = 0;
+        while (!m->stop && rc == 0) {
+            rc = pthread_cond_timedwait(&m->cond, &m->mutex, &deadline);
         }
 
         bool should_stop = m->stop;
         pthread_mutex_unlock(&m->mutex);
-
         if (should_stop) {
             break;
+        }
+        if (rc != ETIMEDOUT) {
+            fprintf(stderr, "[monitor] timed wait failed with status=%d\n", rc);
+            return NULL;
         }
 
         /* Run periodic recovery outside the monitor mutex */

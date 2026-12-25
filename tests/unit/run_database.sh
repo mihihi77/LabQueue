@@ -14,10 +14,14 @@ if [[ ${1:-} != --local-test ]]; then
 fi
 container=labqueue-oracle
 sudo -v
-ip=$(sudo docker port "$container" 1521/tcp | head -1 | cut -d: -f1)
-[[ "$ip" == "0.0.0.0" ]] && ip=127.0.0.1
-[[ "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Check Docker port mapping"; exit 1; }
-export DB_CONNECT_STRING="$ip:1521/FREEPDB1"
+mapping=$(sudo docker port "$container" 1521/tcp | awk '
+    /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$/ && !found { print; found=1 }
+')
+[[ -n "$mapping" ]] || { echo "No IPv4 Docker port mapping for Oracle" >&2; exit 1; }
+ip=${mapping%:*}
+port=${mapping##*:}
+if [[ "$ip" == "0.0.0.0" ]]; then ip=127.0.0.1; fi
+export DB_CONNECT_STRING="$ip:$port/FREEPDB1"
 export DB_USER="LQ_TEST_$(openssl rand -hex 6 | tr a-f A-F)"
 DB_PASSWORD="Lq9$(openssl rand -hex 12)"
 export DB_PASSWORD
@@ -37,35 +41,7 @@ SQL
     cat sql/indexes.sql
 
     printf '\n'
-    cat <<'SQL'
-CREATE OR REPLACE TRIGGER lq_tc22_fault
-BEFORE UPDATE OF status ON jobs
-FOR EACH ROW
-BEGIN
-    IF :NEW.status = 'COMPLETED'
-       AND :NEW.result IS NOT NULL
-       AND DBMS_LOB.SUBSTR(:NEW.result, 100, 1)
-           = '{"tc22_fault":true}'
-    THEN
-        RAISE_APPLICATION_ERROR(
-            -20922, 'TC22 injected database failure');
-    END IF;
-END;
-/
-SHOW ERRORS TRIGGER lq_tc22_fault
-DECLARE
-    n NUMBER;
-BEGIN
-    SELECT COUNT(*) INTO n FROM user_objects
-    WHERE object_name = 'LQ_TC22_FAULT'
-      AND object_type = 'TRIGGER'
-      AND status = 'VALID';
-    IF n <> 1 THEN
-        RAISE_APPLICATION_ERROR(-20923, 'TC22 trigger invalid');
-    END IF;
-END;
-/
-SQL
+    cat tests/unit/tc22_fault.sql
 
     printf '\nEXIT SUCCESS\n'
 } | sudo docker exec -i "$container" sqlplus -s -L '/ as sysdba'

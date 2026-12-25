@@ -19,9 +19,9 @@ bash tests/unit/run_database.sh --local-test
 
 The second command is for the private lab VM only. It requires Bash, OpenSSL, sudo access to Docker, the running labqueue-oracle container, a published IPv4 port 1521, FREEPDB1 and local SQL*Plus OS authentication in the container. The runner uses local SYSDBA only to create a randomly named LQ_TEST_ account with CREATE SESSION, CREATE TABLE and 32 MB quota. It reconnects as that account before executing the two existing SQL scripts. The password exists only for the runner. No tables are dropped. Each run retains its test schema and prints the name for inspection. Ask the lab owner to remove only those disposable accounts after review. Avoid repeated runs without cleanup.
 
-For an existing isolated empty test schema whose name starts with LQ_TEST_, initialize the tables and indexes once, export the three DB variables and LD_LIBRARY_PATH, build with --build-only and run ./bin/test_database. Never point the tests at a shared database.
+For an existing isolated empty test schema whose name starts with LQ_TEST_, initialize the tables and indexes once and run `tests/unit/tc22_fault.sql` as the test user with `CREATE TRIGGER`. Export the three DB variables and LD_LIBRARY_PATH, build with --build-only and run ./bin/test_database. Never point the tests at a shared database.
 
-The test covers empty pages, bad input, registration conflicts, heartbeat checks, FIFO ordering, stale completion, reconnect persistence, retry exhaustion, competing threads and lease expiration. The final stages deliberately wait about 20 seconds. Capture all ten PASS lines and the process exit status from the actual VM. These are expected outcomes pending an Oracle run.
+The test covers empty pages, bad input, registration conflicts, heartbeat checks, FIFO ordering, stale completion, reconnect persistence, retry exhaustion, competing threads and lease expiration. The final stages deliberately wait about 20 seconds. Capture the process exit status and PASS lines, including the replay, lease race, and rollback checks, from the actual VM. These are expected outcomes pending an Oracle run.
 
 ## M2 and M4 recovery contract
 

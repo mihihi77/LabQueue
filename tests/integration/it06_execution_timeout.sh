@@ -7,7 +7,7 @@ start_coordinator
 start_worker worker-01
 
 t0=$(now)
-id=$(submit_job sleep --seconds 20 --timeout 5 --retries 0)
+id=$(submit_job sleep --seconds 20 --timeout 5 --retries 0) || exit 1
 wait_for_status "$id" FAILED 40
 took=$(elapsed "$t0" "$(now)")
 save_result it06.txt "timeout_job_seconds=$took"

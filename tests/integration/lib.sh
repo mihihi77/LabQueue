@@ -6,7 +6,7 @@
 # proves nothing about the system. Never report a test as passed from a dry run.
 #
 # Environment: BIN_DIR (default ./bin), LABQUEUE_HOST, LABQUEUE_PORT, RESULTS_DIR,
-# COORDINATOR_ARGS, WORKER_ARGS, POLL_TIMEOUT_SEC.
+# COORDINATOR_ARGS, WORKER_ARGS, POLL_TIMEOUT_SEC, STARTUP_TIMEOUT_SEC.
 set -u
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -45,8 +45,16 @@ start_coordinator() {
     # shellcheck disable=SC2086
     "$BIN_DIR/coordinator" $COORDINATOR_ARGS >>"$RESULTS_DIR/coordinator.log" 2>&1 &
     COORD_PID=$!
-    sleep 2
-    kill -0 "$COORD_PID" 2>/dev/null || { log "coordinator did not stay up; see coordinator.log"; exit 1; }
+    local deadline=$((SECONDS + ${STARTUP_TIMEOUT_SEC:-30}))
+    while kill -0 "$COORD_PID" 2>/dev/null; do
+        if client workers --limit 1 >/dev/null 2>&1 && kill -0 "$COORD_PID" 2>/dev/null; then
+            return 0
+        fi
+        [ "$SECONDS" -lt "$deadline" ] || break
+        sleep 0.25
+    done
+    log "coordinator never answered the readiness check; see coordinator.log"
+    exit 1
 }
 
 stop_coordinator() {
@@ -86,16 +94,26 @@ trap stop_all EXIT
 # --------------------------------------------------------------- client use
 # submit_job <client submit args...>  -> prints the job ID
 submit_job() {
-    if [ "$DRY" = 1 ]; then log "[dry-run] client submit $*"; echo "DRYRUNJOBID"; return 0; fi
-    local out
-    out=$(client submit "$@") || { log "submit failed: $out"; return 1; }
-    printf '%s\n' "$out" | awk '/^Job ID:/ {print $3}'
+    if [ "$DRY" = 1 ]; then log "[dry-run] client submit $*" >&2; echo "DRYRUNJOBID"; return 0; fi
+    local out id
+    if ! out=$(client submit "$@"); then
+        log "submission failed; see the client error above" >&2
+        return 1
+    fi
+    id=$(printf '%s\n' "$out" | awk '/^Job ID:/ {print $3}')
+    if [ -z "$id" ]; then
+        log "submission succeeded without a job ID" >&2
+        return 1
+    fi
+    printf '%s\n' "$id"
 }
 
 # job_field <job_id> <label>   e.g. job_field "$id" Status
 job_field() {
     [ "$DRY" = 1 ] && { echo "DRY"; return 0; }
-    client status "$1" | sed -n "s/^$2: *//p"
+    local out
+    out=$(client status "$1") || return
+    printf '%s\n' "$out" | sed -n "s/^$2: *//p"
 }
 
 # wait_for_status <job_id> <status> [timeout_sec]  -> 0 when reached, 1 on timeout or a different final state

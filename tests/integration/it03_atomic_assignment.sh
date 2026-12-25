@@ -11,7 +11,7 @@ start_worker worker-02
 
 bad=0
 for round in $(seq 1 "$ROUNDS"); do
-    id=$(submit_job sleep --seconds 2)
+    id=$(submit_job sleep --seconds 2) || exit 1
     wait_for_status "$id" COMPLETED 30 || bad=$((bad + 1))
     attempts=$(job_field "$id" Attempts)
     save_result it03.txt "round=$round job=$id attempts=$attempts"

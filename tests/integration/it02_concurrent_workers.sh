@@ -8,7 +8,10 @@ for w in worker-01 worker-02 worker-03; do start_worker "$w"; done
 
 ids=()
 t0=$(now)
-for _ in 1 2 3 4 5 6; do ids+=("$(submit_job sleep --seconds 5)"); done
+for _ in 1 2 3 4 5 6; do
+    id=$(submit_job sleep --seconds 5) || exit 1
+    ids+=("$id")
+done
 
 max_running=0
 all_done=0

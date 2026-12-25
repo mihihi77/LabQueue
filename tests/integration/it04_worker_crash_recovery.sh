@@ -8,7 +8,7 @@ start_coordinator
 start_worker worker-01
 start_worker worker-02
 
-id=$(submit_job sleep --seconds 20)
+id=$(submit_job sleep --seconds 20) || exit 1
 victim=""
 for _ in $(seq 1 15); do
     [ "$DRY" = 1 ] && { victim=worker-01; break; }

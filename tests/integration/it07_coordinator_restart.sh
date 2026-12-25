@@ -6,11 +6,11 @@ source "$(dirname "$0")/lib.sh"
 start_coordinator
 start_worker worker-01
 
-done_id=$(submit_job prime_count --limit 1000)
+done_id=$(submit_job prime_count --limit 1000) || exit 1
 wait_for_status "$done_id" COMPLETED 30
 before=$(job_field "$done_id" Result)
 
-running_id=$(submit_job sleep --seconds 20)
+running_id=$(submit_job sleep --seconds 20) || exit 1
 sleep 5
 stop_coordinator KILL
 start_coordinator

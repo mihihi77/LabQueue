@@ -27,7 +27,7 @@ wait_for_both_completions() {
 }
 
 start_coordinator
-queued_id=$(submit_job prime_count --limit 10)
+queued_id=$(submit_job prime_count --limit 10) || exit 1
 check "submission succeeds while zero workers are registered" test -n "$queued_id"
 check "job remains PENDING with zero workers" [ "$(job_field "$queued_id" Status)" = PENDING ]
 check "zero-worker job has not been attempted" [ "$(job_field "$queued_id" Attempts)" = 0 ]
@@ -40,8 +40,8 @@ check "prime_count result is {\"count\":4}" [ "$(job_field "$queued_id" Result)"
 start_worker worker-02
 check_heartbeats idle
 
-first=$(submit_job sleep --seconds 20)
-second=$(submit_job sleep --seconds 20)
+first=$(submit_job sleep --seconds 20) || exit 1
+second=$(submit_job sleep --seconds 20) || exit 1
 check "both concurrent jobs were accepted" bash -c '[ -n "$1" ] && [ -n "$2" ]' _ "$first" "$second"
 both_observed=0
 if [ "$DRY" != 1 ]; then

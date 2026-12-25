@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <cJSON.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -18,21 +19,19 @@
 #include "worker.h"
 
 static volatile sig_atomic_t g_stop_requested = 0;
-static Execution *g_active_exec = NULL;
 
 static void handle_signal(int sig) {
     (void)sig;
     g_stop_requested = 1;
 }
 
-static void install_signal_handlers(void) {
+static bool install_signal_handlers(void) {
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = handle_signal;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;
-    (void)sigaction(SIGINT, &sa, NULL);
-    (void)sigaction(SIGTERM, &sa, NULL);
+    return sigaction(SIGINT, &sa, NULL) == 0 && sigaction(SIGTERM, &sa, NULL) == 0;
 }
 
 static int64_t monotonic_now_ms(void) {
@@ -47,7 +46,7 @@ static void sleep_ms(unsigned int ms) {
     struct timespec ts;
     ts.tv_sec = (time_t)(ms / 1000U);
     ts.tv_nsec = (long)((ms % 1000U) * 1000000UL);
-    while (!g_stop_requested && nanosleep(&ts, &ts) != 0) {
+    while (!g_stop_requested && nanosleep(&ts, &ts) != 0 && errno == EINTR) {
     }
 }
 
@@ -93,6 +92,12 @@ static bool deserialize_job(const cJSON *resp, Job *out_job) {
     return true;
 }
 
+/* protocol_rpc has already checked the response schema and request ID. */
+static LqStatus response_status(const cJSON *response) {
+    const cJSON *code = cJSON_GetObjectItemCaseSensitive(response, "code");
+    return cJSON_IsNumber(code) ? (LqStatus)code->valueint : LQ_OK;
+}
+
 static LqStatus register_session(const char *host, uint16_t port, const char *worker_id,
                                  const char *hostname, uint64_t *seq, WorkerSession *out_session) {
     char req_id[LQ_ID_CAP];
@@ -118,6 +123,11 @@ static LqStatus register_session(const char *host, uint16_t port, const char *wo
         return (st != LQ_OK) ? st : LQ_ERR_NETWORK;
     }
 
+    st = response_status(reg_resp);
+    if (st != LQ_OK) {
+        cJSON_Delete(reg_resp);
+        return st;
+    }
     const cJSON *resp_type = cJSON_GetObjectItemCaseSensitive(reg_resp, "type");
     const cJSON *session_id = cJSON_GetObjectItemCaseSensitive(reg_resp, "session_id");
     if (!cJSON_IsString(resp_type) || strcmp(resp_type->valuestring, "ACK") != 0 ||
@@ -133,92 +143,103 @@ static LqStatus register_session(const char *host, uint16_t port, const char *wo
     return LQ_OK;
 }
 
-static void report_result_once(const char *host, uint16_t port, const WorkerSession *session,
-                               const Job *job, const ExecutionResult *res, uint64_t *seq) {
+static LqStatus report_result_once(const char *host, uint16_t port, const WorkerSession *session,
+                                   const Job *job, const ExecutionResult *res, uint64_t *seq) {
     char req_id[LQ_ID_CAP];
     make_request_id(req_id, sizeof(req_id), (*seq)++);
 
-    cJSON *req = cJSON_CreateObject();
-    if (req == NULL) {
-        return;
-    }
-
     const char *msg_type = res->success ? "JOB_COMPLETE" : "JOB_FAILED";
-    cJSON_AddStringToObject(req, "type", msg_type);
-    cJSON_AddStringToObject(req, "request_id", req_id);
-    cJSON_AddStringToObject(req, "worker_id", session->worker_id);
-    cJSON_AddStringToObject(req, "session_id", session->session_id);
-    cJSON_AddStringToObject(req, "job_id", job->job_id);
-    cJSON_AddStringToObject(req, "attempt_id", job->attempt_id);
-
-    if (res->success) {
-        cJSON_AddStringToObject(req, "result", res->result);
-    } else {
-        cJSON_AddStringToObject(req, "error", res->error[0] != '\0' ? res->error : "execution failed");
+    const char *body = res->success ? res->result :
+        (res->error[0] != '\0' ? res->error : "execution failed");
+    cJSON *req = cJSON_CreateObject();
+    if (req == NULL ||
+        !cJSON_AddStringToObject(req, "type", msg_type) ||
+        !cJSON_AddStringToObject(req, "request_id", req_id) ||
+        !cJSON_AddStringToObject(req, "worker_id", session->worker_id) ||
+        !cJSON_AddStringToObject(req, "session_id", session->session_id) ||
+        !cJSON_AddStringToObject(req, "job_id", job->job_id) ||
+        !cJSON_AddStringToObject(req, "attempt_id", job->attempt_id) ||
+        !cJSON_AddStringToObject(req, res->success ? "result" : "error", body)) {
+        cJSON_Delete(req);
+        return LQ_ERR_INTERNAL;
     }
 
     cJSON *resp = NULL;
     LqStatus st = protocol_rpc(host, port, req, &resp);
     cJSON_Delete(req);
-
+    if (st == LQ_OK) {
+        st = resp != NULL ? response_status(resp) : LQ_ERR_NETWORK;
+    }
+    cJSON_Delete(resp);
     if (st != LQ_OK) {
-        fprintf(stderr, "%s ambiguous/failed job=%s attempt=%s status=%d (no auto-retransmit)\n",
+        fprintf(stderr, "%s unacknowledged job=%s attempt=%s status=%d\n",
                 msg_type, job->job_id, job->attempt_id, (int)st);
-    } else if (resp != NULL) {
-        const cJSON *type_item = cJSON_GetObjectItemCaseSensitive(resp, "type");
-        if (cJSON_IsString(type_item) && strcmp(type_item->valuestring, "ERROR") == 0) {
-            const cJSON *code_item = cJSON_GetObjectItemCaseSensitive(resp, "code");
-            int code = cJSON_IsNumber(code_item) ? (int)code_item->valuedouble : (int)LQ_ERR_INVALID;
-            fprintf(stderr, "%s rejected job=%s attempt=%s code=%d\n",
-                    msg_type, job->job_id, job->attempt_id, code);
-        }
     }
-
-    if (resp != NULL) {
-        cJSON_Delete(resp);
-    }
+    return st;
 }
 
-LqStatus worker_run(const char *host, uint16_t port, const char *worker_id) {
-    if (host == NULL || port == 0 || worker_id == NULL || worker_id[0] == '\0') {
-        return LQ_ERR_INVALID;
+static LqStatus heartbeat_due(const char *host, uint16_t port, const WorkerSession *session,
+                             int64_t *next_heartbeat) {
+    int64_t now_ms = monotonic_now_ms();
+    if (now_ms < *next_heartbeat) {
+        return LQ_OK;
     }
+    *next_heartbeat = now_ms + (int64_t)HEARTBEAT_INTERVAL_SEC * 1000;
+    return heartbeat_send(host, port, session);
+}
 
-    install_signal_handlers();
+static LqStatus execute_job(const char *host, uint16_t port, const WorkerSession *session,
+                            const Job *job, int64_t *next_heartbeat, uint64_t *seq) {
+    Execution *exec = NULL;
+    ExecutionResult res = {0};
+    LqStatus task_status = executor_start(job, &exec);
+    if (task_status == LQ_OK) {
+        while (!g_stop_requested) {
+            LqStatus st = heartbeat_due(host, port, session, next_heartbeat);
+            if (st != LQ_OK) {
+                executor_destroy(exec);
+                return st;
+            }
+            task_status = executor_poll(exec, &res);
+            if (task_status != LQ_IN_PROGRESS) {
+                break;
+            }
+            sleep_ms(50U);
+        }
+        executor_destroy(exec);
+    }
+    if (g_stop_requested) {
+        return LQ_OK;
+    }
+    if (task_status != LQ_OK) {
+        res.success = false;
+        snprintf(res.error, sizeof(res.error), "executor error (%d)", (int)task_status);
+    }
+    return report_result_once(host, port, session, job, &res, seq);
+}
 
+static LqStatus run_session(const char *host, uint16_t port, const char *worker_id, uint64_t *seq) {
     char hostname[LQ_HOSTNAME_CAP];
     if (gethostname(hostname, sizeof(hostname)) != 0) {
         snprintf(hostname, sizeof(hostname), "worker-host");
     }
     hostname[sizeof(hostname) - 1] = '\0';
 
-    uint64_t seq = 1;
     WorkerSession session;
-    LqStatus st = register_session(host, port, worker_id, hostname, &seq, &session);
+    LqStatus st = register_session(host, port, worker_id, hostname, seq, &session);
     if (st != LQ_OK) {
         return st;
     }
 
-    int64_t last_hb_ms = monotonic_now_ms();
-    const int64_t hb_interval_ms = (int64_t)HEARTBEAT_INTERVAL_SEC * 1000LL;
-
+    int64_t next_heartbeat = 0;
     while (!g_stop_requested) {
-        int64_t now_ms = monotonic_now_ms();
-        if (hb_interval_ms > 0 && (now_ms - last_hb_ms) >= hb_interval_ms) {
-            LqStatus hb_st = heartbeat_send(host, port, &session);
-            last_hb_ms = now_ms;
-            if (hb_st == LQ_ERR_STALE) {
-                fprintf(stderr, "Session %s stale; stopping old session renewal\n", session.session_id);
-                return LQ_ERR_STALE;
-            }
-            if (hb_st != LQ_OK) {
-                fprintf(stderr, "Heartbeat failed (%d); stopping old session renewal\n", (int)hb_st);
-                return hb_st;
-            }
+        st = heartbeat_due(host, port, &session, &next_heartbeat);
+        if (st != LQ_OK) {
+            return st;
         }
 
         char req_id[LQ_ID_CAP];
-        make_request_id(req_id, sizeof(req_id), seq++);
+        make_request_id(req_id, sizeof(req_id), (*seq)++);
 
         cJSON *req_job = cJSON_CreateObject();
         if (req_job == NULL) {
@@ -278,63 +299,42 @@ LqStatus worker_run(const char *host, uint16_t port, const char *worker_id) {
             }
             snprintf(job.worker_id, LQ_WORKER_ID_CAP, "%s", session.worker_id);
 
-            Execution *exec = NULL;
-            if (executor_start(&job, &exec) == LQ_OK) {
-                g_active_exec = exec;
-                ExecutionResult res;
-                memset(&res, 0, sizeof(res));
-                bool completed = false;
-
-                for (;;) {
-                    if (g_stop_requested) {
-                        executor_cancel(exec);
-                        res.success = false;
-                        res.exit_code = 1;
-                        snprintf(res.error, LQ_ERROR_CAP, "execution cancelled");
-                        completed = true;
-                        break;
-                    }
-
-                    LqStatus poll_st = executor_poll(exec, &res);
-                    if (poll_st != LQ_IN_PROGRESS) {
-                        completed = (poll_st == LQ_OK);
-                        break;
-                    }
-
-                    now_ms = monotonic_now_ms();
-                    if (hb_interval_ms > 0 && (now_ms - last_hb_ms) >= hb_interval_ms) {
-                        LqStatus hb_st = heartbeat_send(host, port, &session);
-                        last_hb_ms = now_ms;
-                        if (hb_st == LQ_ERR_STALE) {
-                            executor_cancel(exec);
-                            g_active_exec = NULL;
-                            executor_destroy(exec);
-                            cJSON_Delete(resp);
-                            return LQ_ERR_STALE;
-                        }
-                    }
-
-                    sleep_ms(50U);
-                }
-
-                g_active_exec = NULL;
-                executor_destroy(exec);
-
-                if (completed && !g_stop_requested) {
-                    report_result_once(host, port, &session, &job, &res, &seq);
-                }
+            st = execute_job(host, port, &session, &job, &next_heartbeat, seq);
+            if (st != LQ_OK) {
+                cJSON_Delete(resp);
+                return st;
             }
         }
 
         cJSON_Delete(resp);
     }
 
-    if (g_active_exec != NULL) {
-        executor_cancel(g_active_exec);
-        executor_destroy(g_active_exec);
-        g_active_exec = NULL;
+    return LQ_OK;
+}
+
+LqStatus worker_run(const char *host, uint16_t port, const char *worker_id) {
+    if (host == NULL || port == 0 || worker_id == NULL || worker_id[0] == '\0') {
+        return LQ_ERR_INVALID;
+    }
+    g_stop_requested = 0;
+    if (!install_signal_handlers()) {
+        return LQ_ERR_INTERNAL;
     }
 
+    uint64_t seq = 1;
+    while (!g_stop_requested) {
+        LqStatus st = run_session(host, port, worker_id, &seq);
+        if (g_stop_requested) {
+            break;
+        }
+        if (st != LQ_ERR_NETWORK && st != LQ_ERR_TIMEOUT && st != LQ_ERR_STALE &&
+            st != LQ_ERR_NOT_FOUND && st != LQ_ERR_CONFLICT) {
+            return st;
+        }
+        /* Registration may conflict until Oracle expires the previous lease. */
+        fprintf(stderr, "Worker session ended (%d); retrying registration in 2s\n", (int)st);
+        sleep_ms(2000U);
+    }
     return LQ_OK;
 }
 

@@ -59,6 +59,6 @@ int main(void)
     ExecutionResult timeout = execute((JobSpec){
         .job_type = "sleep", .payload = "{\"seconds\":4}", .timeout_sec = 1,
     });
-    assert(!timeout.success && timeout.error[0] != '\0');
+    assert(!timeout.success && strcmp(timeout.error, "execution timeout") == 0);
     puts("PASS a timed-out child returned a failure and was reaped");
 }

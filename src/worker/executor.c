@@ -10,6 +10,9 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #include "executor.h"
@@ -206,6 +209,7 @@ LqStatus executor_start(const Job *job, Execution **out) {
     exec->started_at_ms = monotonic_now_ms();
     exec->timeout_sec = job->spec.timeout_sec;
 
+    pid_t parent = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         free(exec);
@@ -215,6 +219,15 @@ LqStatus executor_start(const Job *job, Execution **out) {
     }
 
     if (pid == 0) {
+        (void)signal(SIGINT, SIG_DFL);
+        (void)signal(SIGTERM, SIG_DFL);
+#ifdef __linux__
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) == -1 || getppid() != parent) {
+            _exit(1);
+        }
+#else
+        (void)parent;
+#endif
         (void)setpgid(0, 0);
         close(pipefd[0]);
 

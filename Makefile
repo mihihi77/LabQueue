@@ -32,7 +32,7 @@ INTEGRATION_RUNNER ?= tests/integration/run_all.sh
 PYTHON ?= python3
 MOCK_SOURCES := $(COORDINATOR_CORE) tests/support/mock_coordinator_dependencies.c
 
-.PHONY: all coordinator worker client poc-oracle poc-executor check-headers test test-coordinator test-worker test-integration clean
+.PHONY: all coordinator worker client poc-oracle poc-executor check-headers test test-coordinator test-worker test-worker-rpc test-integration clean
 
 all: coordinator worker client
 
@@ -62,6 +62,9 @@ bin/test_worker_executor: tests/unit/test_worker_executor.c $(EXECUTOR_SOURCES) 
 
 test-worker: bin/worker bin/test_worker_executor
 	./bin/test_worker_executor
+
+test-worker-rpc: bin/worker
+	$(PYTHON) tests/unit/test_worker_rpc.py ./bin/worker
 
 bin/test_network: tests/unit/test_network.c src/common/network.c \
     include/network.h include/config.h include/models.h $(COMMON_HEADERS) | bin

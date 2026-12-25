@@ -17,6 +17,7 @@
 
 struct Execution {
     pid_t child_pid;
+    pid_t child_pgid;
     int result_pipe_fd;
     int64_t started_at_ms;
     unsigned int timeout_sec;
@@ -135,7 +136,11 @@ static void stop_child_with_reason(struct Execution *execution, const char *reas
     }
 
     if (!execution->reaped && execution->child_pid > 0) {
+        pid_t target_pgid = (execution->child_pgid > 0) ? execution->child_pgid : execution->child_pid;
+
+        (void)kill(-target_pgid, SIGTERM);
         (void)kill(execution->child_pid, SIGTERM);
+
         int status = 0;
         pid_t waited;
         do {
@@ -145,10 +150,21 @@ static void stop_child_with_reason(struct Execution *execution, const char *reas
         if (waited == 0) {
             struct timespec ts = {0, 100000000L};
             (void)nanosleep(&ts, NULL);
+            (void)kill(-target_pgid, SIGKILL);
             (void)kill(execution->child_pid, SIGKILL);
             do {
                 waited = waitpid(execution->child_pid, &status, 0);
             } while (waited < 0 && errno == EINTR);
+        }
+
+        for (;;) {
+            pid_t sub = waitpid(-target_pgid, &status, WNOHANG);
+            if (sub <= 0) {
+                if (sub < 0 && errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
         }
 
         execution->reaped = true;
@@ -199,6 +215,7 @@ LqStatus executor_start(const Job *job, Execution **out) {
     }
 
     if (pid == 0) {
+        (void)setpgid(0, 0);
         close(pipefd[0]);
 
         ExecutionResult child_res;
@@ -225,9 +242,11 @@ LqStatus executor_start(const Job *job, Execution **out) {
         _exit((st == LQ_OK && child_res.success) ? 0 : 1);
     }
 
+    (void)setpgid(pid, pid);
     close(pipefd[1]);
     if (!set_nonblocking(pipefd[0])) {
         close(pipefd[0]);
+        (void)kill(-pid, SIGKILL);
         (void)kill(pid, SIGKILL);
         int status = 0;
         (void)waitpid(pid, &status, 0);
@@ -236,6 +255,7 @@ LqStatus executor_start(const Job *job, Execution **out) {
     }
 
     exec->child_pid = pid;
+    exec->child_pgid = pid;
     exec->result_pipe_fd = pipefd[0];
     *out = exec;
     return LQ_OK;

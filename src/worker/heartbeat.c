@@ -1,16 +1,22 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <cJSON.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "heartbeat.h"
 #include "protocol.h"
 
 LqStatus heartbeat_send(const char *host, uint16_t port, const WorkerSession *session) {
+    static uint64_t hb_seq = 0;
+
     if (host == NULL || port == 0 || session == NULL ||
         session->worker_id[0] == '\0' || session->session_id[0] == '\0') {
         return LQ_ERR_INVALID;
     }
+
+    char req_id[LQ_ID_CAP];
+    snprintf(req_id, sizeof(req_id), "req-hb-%llu", (unsigned long long)(++hb_seq));
 
     cJSON *req = cJSON_CreateObject();
     if (req == NULL) {
@@ -18,7 +24,7 @@ LqStatus heartbeat_send(const char *host, uint16_t port, const WorkerSession *se
     }
 
     cJSON_AddStringToObject(req, "type", "HEARTBEAT");
-    cJSON_AddStringToObject(req, "request_id", "req-hb");
+    cJSON_AddStringToObject(req, "request_id", req_id);
     cJSON_AddStringToObject(req, "worker_id", session->worker_id);
     cJSON_AddStringToObject(req, "session_id", session->session_id);
 

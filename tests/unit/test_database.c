@@ -34,6 +34,35 @@ static void *claim(void *arg)
     return NULL;
 }
 
+
+typedef struct {
+    Db *db;
+    WorkerSession session;
+    Job job;
+    pthread_barrier_t *start;
+    LqStatus status;
+    RecoveryStats stats;
+} CompletionRace;
+
+static void *race_complete(void *arg)
+{
+    CompletionRace *r = arg;
+    pthread_barrier_wait(r->start);
+    r->status = db_complete_job(
+        r->db, &r->session,
+        r->job.job_id, r->job.attempt_id,
+        "{\"race\":true}");
+    return NULL;
+}
+
+static void *race_recover(void *arg)
+{
+    CompletionRace *r = arg;
+    pthread_barrier_wait(r->start);
+    r->status = db_recover_expired(r->db, &r->stats);
+    return NULL;
+}
+
 int main(void)
 {
     Db *db = NULL;
@@ -104,6 +133,20 @@ int main(void)
           !strcmp(current.attempt_id,run.attempt_id));
     puts("PASS 3 - FIFO, busy worker, fenced completion and persistence after reconnect");
 
+    /* TC20: database-level committed result replay. */
+    EXPECT(db_complete_job(db,&w1,a.job_id,
+          run.attempt_id,"{\"overwritten\":true}"),LQ_ERR_STALE);
+
+    EXPECT(db_get_job(db,a.job_id,&current),LQ_OK);
+
+    CHECK(current.status==JOB_COMPLETED &&
+          current.attempts==1 &&
+          !strcmp(current.result,"{\"slept_seconds\":1}") &&
+          !strcmp(current.attempt_id,run.attempt_id));
+
+    puts("PASS TC20 (DB-level) - committed result preserved after replay");
+
+
     EXPECT(scheduler_claim_job(db,&w1,&run),LQ_OK);
     CHECK(!strcmp(b.job_id,run.job_id));
     EXPECT(db_fail_job(db,&w1,b.job_id,run.attempt_id,"first failure"),LQ_OK);
@@ -142,6 +185,8 @@ int main(void)
     EXPECT(db_update_heartbeat(db,owner),LQ_ERR_STALE);
     EXPECT(db_complete_job(db,owner,a.job_id,c[win].job.attempt_id,"{}"),LQ_ERR_STALE);
     EXPECT(db_register_worker(db,owner->worker_id,"vm",&other),LQ_ERR_CONFLICT);
+    EXPECT(scheduler_claim_job(db,owner,&current),LQ_ERR_STALE);
+    puts("PASS TC12 - expired session claim rejected before recovery");
     puts("PASS 7 - expired lease rejects late heartbeat and result");
     RecoveryStats stats;
     WorkerSession fresh;
@@ -164,6 +209,14 @@ int main(void)
     EXPECT(db_complete_job(db,owner,a.job_id,c[win].job.attempt_id,"{}"),LQ_ERR_STALE);
     EXPECT(db_recover_expired(db,&stats),LQ_OK);
     CHECK(!stats.workers_offline && !stats.jobs_requeued && !stats.jobs_failed);
+    EXPECT(scheduler_claim_job(db,owner,&current),LQ_ERR_STALE);
+    EXPECT(db_complete_job(db,owner,a.job_id,run.attempt_id,"{}"),LQ_ERR_STALE);
+    EXPECT(db_complete_job(db,&fresh,a.job_id,c[win].job.attempt_id,"{}"),LQ_ERR_STALE);
+    EXPECT(db_get_job(db,a.job_id,&current),LQ_OK);
+    CHECK(current.status==JOB_RUNNING &&
+          current.attempts==2 &&
+          !strcmp(current.attempt_id,run.attempt_id));
+    puts("PASS TC17/TC24 - old session and attempt fenced");
     puts("PASS 9 - original FIFO, rotated session, old result rejected");
 
     db_close(db);
@@ -178,6 +231,137 @@ int main(void)
     EXPECT(db_recover_on_startup(db,&stats),LQ_OK);
     CHECK(!stats.workers_offline && !stats.jobs_requeued && !stats.jobs_failed);
     puts("PASS 10 - restart, retry exhaustion and repeated startup");
+
+    /* TC21: concurrent completion and expired recovery. */
+    WorkerSession racer;
+    Job race_job;
+
+    EXPECT(db_register_worker(db,"worker-race","vm",&racer),LQ_OK);
+    EXPECT(scheduler_claim_job(db,&racer,&race_job),LQ_OK);
+    CHECK(!strcmp(race_job.job_id,later.job_id));
+
+    CHECK(!pthread_barrier_init(&start,NULL,2));
+
+    CompletionRace complete = {
+        .db=db, .session=racer,
+        .job=race_job, .start=&start
+    };
+
+    CompletionRace recovery = {
+        .db=db, .start=&start
+    };
+
+    CHECK(!pthread_create(&threads[0],NULL,race_complete,&complete));
+    CHECK(!pthread_create(&threads[1],NULL,race_recover,&recovery));
+
+    CHECK(!pthread_join(threads[0],NULL));
+    CHECK(!pthread_join(threads[1],NULL));
+    CHECK(!pthread_barrier_destroy(&start));
+
+    CHECK(complete.status==LQ_OK);
+    CHECK(recovery.status==LQ_OK);
+    CHECK(!recovery.stats.jobs_requeued &&
+          !recovery.stats.jobs_failed);
+
+    EXPECT(db_get_job(db,race_job.job_id,&current),LQ_OK);
+    CHECK(current.status==JOB_COMPLETED &&
+          current.attempts==1 &&
+          !strcmp(current.result,"{\"race\":true}") &&
+          !strcmp(current.attempt_id,race_job.attempt_id));
+
+    puts("PASS TC21A - concurrent completion and recovery with valid lease");
+
+    /* Expired lease: recovery must win regardless of thread order. */
+    EXPECT(db_update_heartbeat(db,&racer),LQ_OK);
+    EXPECT(db_submit_job(db,&spec,&race_job),LQ_OK);
+    EXPECT(scheduler_claim_job(db,&racer,&race_job),LQ_OK);
+
+    sleep(WORKER_TIMEOUT_SEC+1);
+
+    CHECK(!pthread_barrier_init(&start,NULL,2));
+
+    complete.job=race_job;
+    recovery.stats=(RecoveryStats){0};
+
+    CHECK(!pthread_create(&threads[0],NULL,race_complete,&complete));
+    CHECK(!pthread_create(&threads[1],NULL,race_recover,&recovery));
+
+    CHECK(!pthread_join(threads[0],NULL));
+    CHECK(!pthread_join(threads[1],NULL));
+    CHECK(!pthread_barrier_destroy(&start));
+
+    CHECK(complete.status==LQ_ERR_STALE);
+    CHECK(recovery.status==LQ_OK);
+    CHECK(recovery.stats.workers_offline==1 &&
+          recovery.stats.jobs_requeued==1 &&
+          !recovery.stats.jobs_failed);
+
+    EXPECT(db_get_job(db,race_job.job_id,&current),LQ_OK);
+    CHECK(current.status==JOB_PENDING &&
+          current.attempts==1 &&
+          !current.attempt_id[0] &&
+          !current.worker_id[0] &&
+          !current.result[0]);
+
+    puts("PASS TC21B - expired completion cannot overwrite recovery");
+
+    /* TC22: Oracle error during completion must roll back. */
+    WorkerSession fault_worker;
+    Job fault_job;
+
+    EXPECT(db_register_worker(db,"worker-fault","vm",
+           &fault_worker),LQ_OK);
+
+    EXPECT(scheduler_claim_job(db,&fault_worker,
+           &fault_job),LQ_OK);
+
+    CHECK(!strcmp(fault_job.job_id,race_job.job_id));
+    CHECK(fault_job.attempts==2);
+
+    EXPECT(db_complete_job(db,&fault_worker,
+           fault_job.job_id,fault_job.attempt_id,
+           "{\"tc22_fault\":true}"),LQ_ERR_DATABASE);
+
+    EXPECT(db_get_job(db,fault_job.job_id,&current),LQ_OK);
+
+    CHECK(current.status==JOB_RUNNING &&
+          current.attempts==2 &&
+          !strcmp(current.attempt_id,fault_job.attempt_id) &&
+          !strcmp(current.worker_id,fault_worker.worker_id) &&
+          !current.result[0]);
+
+    EXPECT(db_list_workers(db,0,20,workers,&n),LQ_OK);
+
+    bool found_fault_worker=false;
+
+    for (size_t i=0;i<n;i++) {
+        if (!strcmp(workers[i].worker_id,
+                    fault_worker.worker_id)) {
+            CHECK(workers[i].status==WORKER_BUSY &&
+                  !strcmp(workers[i].current_job_id,
+                          fault_job.job_id));
+            found_fault_worker=true;
+        }
+    }
+
+    CHECK(found_fault_worker);
+
+    EXPECT(db_update_heartbeat(db,&fault_worker),LQ_OK);
+
+    EXPECT(db_complete_job(db,&fault_worker,
+           fault_job.job_id,fault_job.attempt_id,
+           "{\"tc22_recovered\":true}"),LQ_OK);
+
+    EXPECT(db_get_job(db,fault_job.job_id,&current),LQ_OK);
+
+    CHECK(current.status==JOB_COMPLETED &&
+          current.attempts==2 &&
+          !strcmp(current.result,"{\"tc22_recovered\":true}") &&
+          !strcmp(current.attempt_id,fault_job.attempt_id));
+
+    puts("PASS TC22 - Oracle error, rollback and successful retry");
+
+
     db_close(db);
     puts("ALL DATABASE AND RECOVERY TESTS PASSED");
     return 0;

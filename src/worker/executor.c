@@ -10,6 +10,9 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #include "executor.h"
@@ -17,6 +20,7 @@
 
 struct Execution {
     pid_t child_pid;
+    pid_t child_pgid;
     int result_pipe_fd;
     int64_t started_at_ms;
     unsigned int timeout_sec;
@@ -129,6 +133,58 @@ static void parse_child_payload(struct Execution *exec) {
     }
 }
 
+static void stop_child_with_reason(struct Execution *execution, const char *reason) {
+    if (execution == NULL) {
+        return;
+    }
+
+    if (!execution->reaped && execution->child_pid > 0) {
+        pid_t target_pgid = (execution->child_pgid > 0) ? execution->child_pgid : execution->child_pid;
+
+        (void)kill(-target_pgid, SIGTERM);
+        (void)kill(execution->child_pid, SIGTERM);
+
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(execution->child_pid, &status, WNOHANG);
+        } while (waited < 0 && errno == EINTR);
+
+        if (waited == 0) {
+            struct timespec ts = {0, 100000000L};
+            (void)nanosleep(&ts, NULL);
+            (void)kill(-target_pgid, SIGKILL);
+            (void)kill(execution->child_pid, SIGKILL);
+            do {
+                waited = waitpid(execution->child_pid, &status, 0);
+            } while (waited < 0 && errno == EINTR);
+        }
+
+        for (;;) {
+            pid_t sub = waitpid(-target_pgid, &status, WNOHANG);
+            if (sub <= 0) {
+                if (sub < 0 && errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+        }
+
+        execution->reaped = true;
+        execution->finished = true;
+        execution->result.success = false;
+        execution->result.exit_code = 1;
+        execution->result.result[0] = '\0';
+        snprintf(execution->result.error, LQ_ERROR_CAP, "%s",
+                 (reason != NULL && reason[0] != '\0') ? reason : "execution cancelled");
+    }
+
+    if (execution->result_pipe_fd >= 0) {
+        close(execution->result_pipe_fd);
+        execution->result_pipe_fd = -1;
+    }
+}
+
 LqStatus executor_start(const Job *job, Execution **out) {
     if (job == NULL || out == NULL) {
         return LQ_ERR_INVALID;
@@ -153,6 +209,7 @@ LqStatus executor_start(const Job *job, Execution **out) {
     exec->started_at_ms = monotonic_now_ms();
     exec->timeout_sec = job->spec.timeout_sec;
 
+    pid_t parent = getpid();
     pid_t pid = fork();
     if (pid < 0) {
         free(exec);
@@ -162,6 +219,16 @@ LqStatus executor_start(const Job *job, Execution **out) {
     }
 
     if (pid == 0) {
+        (void)signal(SIGINT, SIG_DFL);
+        (void)signal(SIGTERM, SIG_DFL);
+#ifdef __linux__
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) == -1 || getppid() != parent) {
+            _exit(1);
+        }
+#else
+        (void)parent;
+#endif
+        (void)setpgid(0, 0);
         close(pipefd[0]);
 
         ExecutionResult child_res;
@@ -188,9 +255,11 @@ LqStatus executor_start(const Job *job, Execution **out) {
         _exit((st == LQ_OK && child_res.success) ? 0 : 1);
     }
 
+    (void)setpgid(pid, pid);
     close(pipefd[1]);
     if (!set_nonblocking(pipefd[0])) {
         close(pipefd[0]);
+        (void)kill(-pid, SIGKILL);
         (void)kill(pid, SIGKILL);
         int status = 0;
         (void)waitpid(pid, &status, 0);
@@ -199,6 +268,7 @@ LqStatus executor_start(const Job *job, Execution **out) {
     }
 
     exec->child_pid = pid;
+    exec->child_pgid = pid;
     exec->result_pipe_fd = pipefd[0];
     *out = exec;
     return LQ_OK;
@@ -230,7 +300,7 @@ LqStatus executor_poll(Execution *execution, ExecutionResult *out) {
         int64_t elapsed_ms = monotonic_now_ms() - execution->started_at_ms;
         if (execution->timeout_sec > 0U &&
             elapsed_ms >= (int64_t)execution->timeout_sec * 1000LL) {
-            executor_cancel(execution);
+            stop_child_with_reason(execution, "execution timeout");
             *out = execution->result;
             return LQ_OK;
         }
@@ -262,39 +332,7 @@ LqStatus executor_poll(Execution *execution, ExecutionResult *out) {
 }
 
 void executor_cancel(Execution *execution) {
-    if (execution == NULL) {
-        return;
-    }
-
-    if (!execution->reaped && execution->child_pid > 0) {
-        (void)kill(execution->child_pid, SIGTERM);
-        int status = 0;
-        pid_t waited;
-        do {
-            waited = waitpid(execution->child_pid, &status, WNOHANG);
-        } while (waited < 0 && errno == EINTR);
-
-        if (waited == 0) {
-            struct timespec ts = {0, 100000000L};
-            (void)nanosleep(&ts, NULL);
-            (void)kill(execution->child_pid, SIGKILL);
-            do {
-                waited = waitpid(execution->child_pid, &status, 0);
-            } while (waited < 0 && errno == EINTR);
-        }
-
-        execution->reaped = true;
-        execution->finished = true;
-        execution->result.success = false;
-        execution->result.exit_code = 1;
-        execution->result.result[0] = '\0';
-        snprintf(execution->result.error, LQ_ERROR_CAP, "execution cancelled");
-    }
-
-    if (execution->result_pipe_fd >= 0) {
-        close(execution->result_pipe_fd);
-        execution->result_pipe_fd = -1;
-    }
+    stop_child_with_reason(execution, "execution cancelled");
 }
 
 void executor_destroy(Execution *execution) {

@@ -237,3 +237,27 @@ This is a planned Phase 4 experiment and does not need to run today.
 
 Passing mock-based tests says nothing about the real coordinator: no TC result above may
 be recorded as Pass until it has run against the real system.
+
+## Phase 4 coverage additions (TC19–TC25)
+
+These cases close the Phase 4 gaps identified in the M5 handoff. They cross module
+boundaries; coordinate execution with the named owners. Do not mark a case Pass from
+a dry run, mock-only test, or an expected log sequence. Record the tested SHA,
+environment, command, exit code, timestamped logs, and relevant database rows.
+
+| ID | Coverage / owners | Procedure | Expected result | Current result |
+|---|---|---|---|---|
+| TC19 | Dropped assignment reply (M1/M3/M4) | Allow a claim to commit, then discard its reply on the isolated test connection. | The worker ends the old session; Oracle expires the old attempt and permits a retry. | Pending live Oracle verification |
+| TC20 | Dropped completion reply (M1/M2/M3) | Allow completion to commit, then discard its reply on the isolated test connection. | The worker ends the old session; the completed result persists and the job has no duplicate completion. | Pending live Oracle verification |
+| TC21 | Completion versus expiry (M2/M4) | Run the valid and expired lease race cases in the isolated database suite. | Exactly one valid transition takes effect and the resulting job and attempt states agree. | Pending live Oracle verification |
+| TC22 | Oracle errors (M2/M1) | In an isolated test schema, inject a controlled database failure for a request (for example, revoke a test-only required privilege or use an invalid test object); issue a client request, then restore the schema. | Coordinator reports a database error without crashing; transaction is rolled back; subsequent healthy request succeeds. Preserve Oracle error and coordinator logs. | Pending — requires dedicated schema and M2 |
+| TC23 | Pagination boundaries (M5/M2) | Run `tests/integration/it10_pagination_boundaries.sh` against the production RPC and isolated Oracle schema. | Jobs and workers return correct populated/empty pages; maximum valid offset and page size work; limit 0, limit above maximum, and offset above maximum exit 2. | Pending — script added; live run required |
+| TC24 | Worker re-registration (M2/M3/M4) | Register a worker, expire/mark its session OFFLINE, then start a process with the same worker ID. Also attempt duplicate registration while the original session is active. | OFFLINE worker can re-register with a new session; active duplicate is rejected; old session remains fenced and cannot heartbeat or complete work. | Pending — requires isolated Oracle |
+| TC25 | Graceful shutdown (M1/M4/M2) | Send SIGTERM while idle, while a request handler is active, and while monitor recovery scan is in flight. Restart and query persisted state. | Listener stops accepting new work; active handlers drain; monitor joins before DB close; no hang/crash; persisted jobs remain queryable. | Pending — coordinate M1/M2/M4 |
+
+### TC01–TC25 evidence status
+
+`tests/integration/tc_matrix.csv` is the run ledger. Its initial statuses are Pending
+because this checkout does not contain verified Phase 4 live-run evidence. Update each
+row only after executing the corresponding test against the intended environment.
+Record Fail separately from Blocked; include the results-directory artifact path.

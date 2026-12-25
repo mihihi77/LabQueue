@@ -85,22 +85,16 @@ A dry run is only a script-flow check, not system evidence:
 LABQUEUE_DRY_RUN=1 bash tests/integration/run_all.sh
 ```
 
-## 3. Evidence record (complete only after a real run)
+## 3. Evidence record
 
-Do not mark a scenario passed based on a dry run or a mock. Attach the raw output and
-result directory to the PR/report. Record the exact commit SHA used for the run:
+The integration runner writes the tested SHA, tracked-change flag, executable
+hashes, per-scenario exit codes, and logs. Run from a clean checkout with freshly
+built binaries for release evidence. Record only observed outcomes in
+`tests/integration/tc_matrix.csv`. Use separate output directories for the suite
+and the benchmarks.
 
-| Evidence | Actual result | Tested commit SHA | Artifact |
-|---|---|---|---|
-| `make clean && make client` | Attempted here; blocked because this environment has no `cJSON.h` / cJSON development package | Not available (zip has no `.git` metadata) | Build output: missing `cJSON.h` |
-| `bash tests/unit/run_client_tests.sh` | Not run; requires cJSON development headers/library | Not available | Run in the clean checkout |
-| `sh tests/test_client.sh bin/client` | Not run; requires a successfully built client binary | Not available | Full stdout/stderr |
-| Shell/Python syntax checks | Passed for client test runner, integration shell scripts, mock server, and benchmark summarizer | Not available | Local verification |
-| `LABQUEUE_DRY_RUN=1 bash tests/integration/run_all.sh` | Passed script-flow check; dry run executed no coordinator, worker, database, or assertions | Not available | Explicit dry-run log; not acceptance evidence |
-| `make all && make test-integration` | Requires isolated Oracle/ODPI-C environment; not run here | Not available | `tests/integration/results/...` |
-| `it09_mvp_smoke.sh` | Requires isolated Oracle/ODPI-C environment; not run here | Not available | Smoke logs and result files |
-
-Capture the SHA with `git rev-parse HEAD` immediately before running the tests. The
-source ZIP used for this update contains no `.git` directory, so no commit SHA can be
-truthfully recorded from this working copy. Keep the actual checkout SHA with the test
-output; do not substitute a later commit's SHA.
+The historical run under `20261224-185031` lists nine successful scenarios,
+including pagination. Its recorded SHA predates the pagination script. Keep it
+as historical evidence and rerun the suite to establish results for the exact
+integrated revision. Capture the E01–E06 benchmark CSV and the E07 crash timeline
+separately.

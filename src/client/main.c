@@ -516,7 +516,7 @@ static int run_status(const ClientConfig *config, int argc, char **argv)
 static int run_list(const ClientConfig *config, int argc, char **argv, int is_jobs)
 {
     NumericOption options[] = {
-        {"--offset", 0, 0, (unsigned long long)SIZE_MAX},
+        {"--offset", 0, 0, MAX_LIST_OFFSET},
         {"--limit", 0, MAX_PAGE_SIZE, (unsigned long long)SIZE_MAX},
     };
 

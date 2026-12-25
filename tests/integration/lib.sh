@@ -16,7 +16,7 @@ PORT=${LABQUEUE_PORT:-8080}
 DRY=${LABQUEUE_DRY_RUN:-0}
 COORDINATOR_ARGS=${COORDINATOR_ARGS:---port $PORT}
 WORKER_ARGS=${WORKER_ARGS:-}
-RESULTS_DIR=${RESULTS_DIR:-$ROOT/tests/integration/results/$(date +%Y%m%d-%H%M%S)}
+RESULTS_DIR=${RESULTS_DIR:-$ROOT/tests/integration/results/$(date +%Y%m%d-%H%M%S)-$$}
 FIXTURES=$ROOT/tests/integration/fixtures
 SCRIPT_NAME=$(basename "${0:-script}" .sh)
 

@@ -7,13 +7,28 @@
 #include <string.h>
 #include <errno.h>
 #include <limits.h>
+#include <inttypes.h>
+#include <time.h>
 
 struct Db {
+    Db *reader;
     dpiContext *context;
     dpiConn *connection;
     pthread_mutex_t mutex;
     bool unusable;
+    bool trace_timing;
+    /* Accessed only by the thread holding the connection mutex. */
+    const char *operation;
+    int64_t wait_started_ms;
+    int64_t acquired_ms;
 };
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
 
 static bool fits(const char *s, size_t cap)
 {
@@ -48,21 +63,19 @@ static LqStatus driver_error(Db *db)
 void db_close(Db *db)
 {
     if (!db) return;
+    db_close(db->reader);
     if (db->connection) dpiConn_release(db->connection);
     if (db->context) dpiContext_destroy(db->context);
     pthread_mutex_destroy(&db->mutex);
     free(db);
 }
 
-LqStatus db_open(Db **out, const DbConfig *config)
+static LqStatus open_connection(Db **out, const DbConfig *config)
 {
-    if (!out) return LQ_ERR_INVALID;
-    *out = NULL;
-    if (!config || !fits(config->username, 1024) ||
-        !fits(config->password, 4096) || !fits(config->connect_string, 65536))
-        return LQ_ERR_INVALID;
     Db *db = calloc(1, sizeof *db);
     if (!db) return LQ_ERR_INTERNAL;
+    const char *trace = getenv("LABQUEUE_DB_TIMING");
+    db->trace_timing = trace && strcmp(trace, "1") == 0;
     if (pthread_mutex_init(&db->mutex, NULL)) {
         free(db);
         return LQ_ERR_INTERNAL;
@@ -89,16 +102,51 @@ fail:
     return LQ_ERR_DATABASE;
 }
 
-static LqStatus enter(Db *db)
+LqStatus db_open(Db **out, const DbConfig *config)
 {
+    if (!out) return LQ_ERR_INVALID;
+    *out = NULL;
+    if (!config || !fits(config->username, 1024) ||
+        !fits(config->password, 4096) || !fits(config->connect_string, 65536))
+        return LQ_ERR_INVALID;
+
+    Db *db = NULL;
+    LqStatus status = open_connection(&db, config);
+    if (status != LQ_OK) return status;
+    /* Public queries see committed Oracle snapshots and can run while the
+     * writer serializes claims, completion, heartbeats, and recovery. */
+    status = open_connection(&db->reader, config);
+    if (status != LQ_OK) {
+        db_close(db);
+        return status;
+    }
+    *out = db;
+    return LQ_OK;
+}
+
+static LqStatus enter(Db *db, const char *operation)
+{
+    int64_t started = db->trace_timing ? monotonic_ms() : 0;
     if (pthread_mutex_lock(&db->mutex)) return LQ_ERR_INTERNAL;
-    if (!db->unusable) return LQ_OK;
+    if (!db->unusable) {
+        if (db->trace_timing) {
+            db->operation = operation;
+            db->wait_started_ms = started;
+            db->acquired_ms = monotonic_ms();
+        }
+        return LQ_OK;
+    }
     pthread_mutex_unlock(&db->mutex);
     return LQ_ERR_DATABASE;
 }
 
 static LqStatus leave(Db *db, LqStatus status, bool write)
 {
+    bool trace = db->trace_timing;
+    const char *operation = trace ? db->operation : NULL;
+    int64_t wait_ms = trace ? db->acquired_ms - db->wait_started_ms : 0;
+    int64_t work_started = trace ? db->acquired_ms : 0;
+    int64_t finish_started = trace ? monotonic_ms() : 0;
     if (status == LQ_OK && write) {
         if (dpiConn_commit(db->connection) < 0) {
             db->unusable = true;
@@ -106,12 +154,20 @@ static LqStatus leave(Db *db, LqStatus status, bool write)
             dpiConn_rollback(db->connection);
             status = LQ_ERR_DATABASE;
         }
-    } else if (dpiConn_rollback(db->connection) < 0) {
+    /* Plain SELECTs don't open a write transaction. */
+    } else if ((write || status != LQ_OK) && dpiConn_rollback(db->connection) < 0) {
         db->unusable = true;
         driver_error(db);
         status = LQ_ERR_DATABASE;
     }
+    int64_t finished = trace ? monotonic_ms() : 0;
     if (pthread_mutex_unlock(&db->mutex)) return LQ_ERR_INTERNAL;
+    if (trace) {
+        fprintf(stderr, "[db_timing] op=%s status=%d wait_ms=%" PRId64
+                " work_ms=%" PRId64 " transaction_end_ms=%" PRId64 "\n",
+                operation, (int)status, wait_ms, finish_started - work_started,
+                finished - finish_started);
+    }
     return status;
 }
 
@@ -125,10 +181,14 @@ typedef struct {
 #define NUM(k,v) {k,NULL,(int64_t)(v)}
 #define END_BINDS {NULL,NULL,0}
 
-static LqStatus execute(Db *db, const char *sql, const Bind *args, dpiStmt **query)
+static LqStatus execute(Db *db, const char *sql, const Bind *args, dpiStmt **query,
+                        char *generated_id)
 {
     dpiStmt *stmt = NULL;
+    dpiVar *id_var = NULL;
+    dpiData *id_data = NULL;
     uint32_t columns = 0;
+    LqStatus status = LQ_OK;
     if (dpiConn_prepareStmt(db->connection, 0, sql, strlen(sql), NULL, 0, &stmt) < 0)
         return driver_error(db);
     for (const Bind *b = args; b && b->name; ++b) {
@@ -143,15 +203,33 @@ static LqStatus execute(Db *db, const char *sql, const Bind *args, dpiStmt **que
         if (dpiStmt_bindValueByName(stmt, b->name, strlen(b->name), type, &value) < 0)
             goto failed;
     }
+    if (generated_id &&
+        (dpiConn_newVar(db->connection, DPI_ORACLE_TYPE_VARCHAR, DPI_NATIVE_TYPE_BYTES,
+                        1, LQ_ID_CAP, 1, 0, NULL, &id_var, &id_data) < 0 ||
+         dpiStmt_bindByName(stmt, "new_id", sizeof "new_id" - 1, id_var) < 0))
+        goto failed;
     if (dpiStmt_execute(stmt, DPI_MODE_EXEC_DEFAULT, &columns) < 0) goto failed;
-    if (query) *query = stmt;
-    else if (dpiStmt_release(stmt) < 0) return driver_error(db);
-    return LQ_OK;
-failed: {
-        LqStatus rc = driver_error(db);
-        dpiStmt_release(stmt);
-        return rc;
+    if (generated_id) {
+        dpiBytes bytes = id_data->value.asBytes;
+        if (id_data->isNull || bytes.length != 32 || memchr(bytes.ptr, 0, bytes.length)) {
+            status = LQ_ERR_DATABASE;
+        } else {
+            memcpy(generated_id, bytes.ptr, bytes.length);
+            generated_id[bytes.length] = 0;
+        }
     }
+    goto cleanup;
+failed:
+    status = driver_error(db);
+cleanup:
+    if (id_var && dpiVar_release(id_var) < 0 && status == LQ_OK)
+        status = driver_error(db);
+    if (query && status == LQ_OK) {
+        *query = stmt;
+    } else if (dpiStmt_release(stmt) < 0 && status == LQ_OK) {
+        status = driver_error(db);
+    }
+    return status;
 }
 
 static LqStatus finish_query(dpiStmt *stmt, LqStatus rc)
@@ -167,19 +245,6 @@ static bool field(dpiStmt *stmt, unsigned pos, char *dst, size_t cap)
     dst[0] = 0;
     if (dpiStmt_getQueryValue(stmt, pos, &type, &v) < 0) return false;
     if (v->isNull) return true;
-    if (type == DPI_NATIVE_TYPE_LOB) {
-        uint64_t units, bytes = 4 * LQ_PAYLOAD_CAP;
-        dpiLob *lob = v->value.asLOB;
-        if (dpiLob_getSize(lob, &units) < 0 || units >= cap) return false;
-        if (!units) return true;
-        char tmp[4 * LQ_PAYLOAD_CAP];
-        if (units > sizeof tmp / 4 ||
-            dpiLob_readBytes(lob, 1, units, tmp, &bytes) < 0 ||
-            bytes >= cap || memchr(tmp, 0, bytes)) return false;
-        memcpy(dst, tmp, bytes);
-        dst[bytes] = 0;
-        return true;
-    }
     if (type != DPI_NATIVE_TYPE_BYTES) return false;
     dpiBytes b = v->value.asBytes;
     if (b.length >= cap || (b.length && memchr(b.ptr, 0, b.length))) return false;
@@ -200,20 +265,19 @@ static bool number(dpiStmt *s, unsigned pos, int64_t *out)
     return true;
 }
 
-static LqStatus generate_id(Db *db, char *out)
-{
-    dpiStmt *s = NULL;
-    LqStatus rc = execute(db, "SELECT LOWER(RAWTOHEX(SYS_GUID())) FROM dual", NULL, &s);
-    int found;
-    uint32_t index;
-    if (rc == LQ_OK && (dpiStmt_fetch(s, &found, &index) < 0 || !found ||
-        !field(s, 1, out, LQ_ID_CAP) || strlen(out) != 32)) rc = LQ_ERR_DATABASE;
-    return finish_query(s, rc);
-}
-
+/* Fetch bounded text with the row instead of reading each LOB over Oracle Net.
+ * An oversized value produces a NUL marker that field() rejects. The byte
+ * check in field() still applies to multibyte values within the character cap. */
+#define STRINGIFY_VALUE(value) #value
+#define STRINGIFY(value) STRINGIFY_VALUE(value)
+#define BOUNDED_LOB(column, cap) \
+    "CASE WHEN DBMS_LOB.GETLENGTH(" column ") >= " STRINGIFY(cap) \
+    " THEN CHR(0) ELSE DBMS_LOB.SUBSTR(" column "," STRINGIFY(cap) ") END"
 #define JOB_QUERY \
-    "SELECT j.job_id,j.job_type,j.payload,j.status,TO_CHAR(j.attempts,'TM9')," \
-    "TO_CHAR(j.max_retries,'TM9'),TO_CHAR(j.timeout_sec,'TM9'),j.result,j.error_message," \
+    "SELECT j.job_id,j.job_type," BOUNDED_LOB("j.payload", LQ_PAYLOAD_CAP) \
+    ",j.status,TO_CHAR(j.attempts,'TM9')," \
+    "TO_CHAR(j.max_retries,'TM9'),TO_CHAR(j.timeout_sec,'TM9')," \
+    BOUNDED_LOB("j.result", LQ_RESULT_CAP) ",j.error_message," \
     "a.worker_id,a.attempt_id FROM jobs j LEFT JOIN job_attempts a ON a.job_id=j.job_id " \
     "AND a.attempt_number=j.attempts AND j.status <> 'PENDING' "
 
@@ -257,7 +321,7 @@ static LqStatus rows(Db *db, const char *sql, const Bind *args, Job *jobs,
                      WorkerInfo *workers, size_t limit, size_t *count)
 {
     dpiStmt *s = NULL;
-    LqStatus rc = execute(db, sql, args, &s);
+    LqStatus rc = execute(db, sql, args, &s, NULL);
     *count = 0;
     while (rc == LQ_OK && *count < limit) {
         int found;
@@ -273,22 +337,21 @@ static LqStatus rows(Db *db, const char *sql, const Bind *args, Job *jobs,
     return finish_query(s, rc);
 }
 
-static LqStatus one_job(Db *db, const char *id, bool by_attempt, Job *out)
+static LqStatus one_job(Db *db, const char *sql, const Bind *args, Job *out)
 {
-    Bind b[] = {TEXT("key_id", id), END_BINDS};
     size_t n;
-    LqStatus rc = rows(db, by_attempt ? JOB_QUERY "WHERE a.attempt_id=:key_id"
-                                      : JOB_QUERY "WHERE j.job_id=:key_id",
-                       b, out, NULL, 1, &n);
+    LqStatus rc = rows(db, sql, args, out, NULL, 1, &n);
     return rc == LQ_OK && !n ? LQ_ERR_NOT_FOUND : rc;
 }
 
 LqStatus db_get_job(Db *db, const char *id, Job *out)
 {
     if (!db || !out || !fits(id,LQ_ID_CAP)) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    db = db->reader;
+    LqStatus rc = enter(db, __func__);
     if (rc != LQ_OK) return rc;
-    return leave(db, one_job(db,id,false,out), false);
+    Bind args[] = {TEXT("jid", id), END_BINDS};
+    return leave(db, one_job(db, JOB_QUERY "WHERE j.job_id=:jid", args, out), false);
 }
 
 static LqStatus page(Db *db, size_t offset, size_t limit, Job *jobs,
@@ -297,7 +360,8 @@ static LqStatus page(Db *db, size_t offset, size_t limit, Job *jobs,
     if (count) *count = 0;
     if (!db || !count || (!jobs && !workers) || offset > MAX_LIST_OFFSET ||
         !limit || limit > MAX_PAGE_SIZE) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    db = db->reader;
+    LqStatus rc = enter(db, jobs ? "db_list_jobs" : "db_list_workers");
     if (rc != LQ_OK) return rc;
     Bind b[] = {NUM("skip_n",offset), NUM("take_n",limit), END_BINDS};
     const char *sql = jobs ?
@@ -328,18 +392,16 @@ LqStatus db_submit_job(Db *db, const JobSpec *spec, Job *out)
     if (!db || !spec || !out || !fits(spec->job_type,LQ_JOB_TYPE_CAP) ||
         !fits(spec->payload,LQ_PAYLOAD_CAP) || spec->max_retries > MAX_RETRIES ||
         !spec->timeout_sec || spec->timeout_sec > MAX_JOB_TIMEOUT_SEC) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    LqStatus rc = enter(db, __func__);
     if (rc != LQ_OK) return rc;
     Job job = {.status = JOB_PENDING, .spec = *spec};
-    rc = generate_id(db, job.job_id);
-    if (rc == LQ_OK) {
-        Bind b[] = {TEXT("jid",job.job_id), TEXT("kind",spec->job_type),
-                    TEXT("body_text",spec->payload), NUM("retries",spec->max_retries),
-                    NUM("seconds_n",spec->timeout_sec), END_BINDS};
-        rc = execute(db,
-            "INSERT INTO jobs(job_id,job_type,payload,status,attempts,max_retries,timeout_sec,created_at) "
-            "VALUES(:jid,:kind,:body_text,'PENDING',0,:retries,:seconds_n,SYSTIMESTAMP)", b,NULL);
-    }
+    Bind b[] = {TEXT("kind",spec->job_type), TEXT("body_text",spec->payload),
+                NUM("retries",spec->max_retries), NUM("seconds_n",spec->timeout_sec), END_BINDS};
+    rc = execute(db,
+        "BEGIN :new_id := LOWER(RAWTOHEX(SYS_GUID())); "
+        "INSERT INTO jobs(job_id,job_type,payload,status,attempts,max_retries,timeout_sec,created_at) "
+        "VALUES(:new_id,:kind,:body_text,'PENDING',0,:retries,:seconds_n,SYSTIMESTAMP); END;",
+        b, NULL, job.job_id);
     rc = leave(db,rc,true);
     if (rc == LQ_OK) *out = job;
     return rc;
@@ -351,24 +413,21 @@ LqStatus db_register_worker(Db *db, const char *id, const char *host, WorkerSess
 {
     if (!db || !worker_name(id) || !fits(host,LQ_HOSTNAME_CAP) || !out)
         return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    LqStatus rc = enter(db, __func__);
     if (rc != LQ_OK) return rc;
     WorkerSession fresh = {0};
     strcpy(fresh.worker_id,id);
-    rc = generate_id(db,fresh.session_id);
-    if (rc == LQ_OK) {
-        Bind b[] = {TEXT("wid",id), TEXT("sess",fresh.session_id), TEXT("host_name",host), END_BINDS};
-        rc = execute(db,
-            "DECLARE n NUMBER; t TIMESTAMP WITH TIME ZONE := SYSTIMESTAMP; BEGIN "
-            "SELECT COUNT(*) INTO n FROM job_attempts WHERE worker_id=:wid AND status='RUNNING'; "
-            "IF n>0 THEN raise_application_error(-20052,'busy'); END IF; "
-            "MERGE INTO workers w USING (SELECT :wid AS wid FROM dual) d ON (w.worker_id=d.wid) "
-            "WHEN MATCHED THEN UPDATE SET w.session_id=:sess,w.hostname=:host_name,"
-            "w.status='IDLE',w.last_heartbeat=t,w.registered_at=t WHERE w.status='OFFLINE' "
-            "WHEN NOT MATCHED THEN INSERT(worker_id,session_id,hostname,status,last_heartbeat,registered_at) "
-            "VALUES(d.wid,:sess,:host_name,'IDLE',t,t); "
-            "IF SQL%ROWCOUNT<>1 THEN raise_application_error(-20052,'active'); END IF; END;", b,NULL);
-    }
+    Bind b[] = {TEXT("wid",id), TEXT("host_name",host), END_BINDS};
+    rc = execute(db,
+        "DECLARE n NUMBER; t TIMESTAMP WITH TIME ZONE := SYSTIMESTAMP; BEGIN :new_id := LOWER(RAWTOHEX(SYS_GUID())); "
+        "SELECT COUNT(*) INTO n FROM job_attempts WHERE worker_id=:wid AND status='RUNNING'; "
+        "IF n>0 THEN raise_application_error(-20052,'busy'); END IF; "
+        "MERGE INTO workers w USING (SELECT :wid AS wid FROM dual) d ON (w.worker_id=d.wid) "
+        "WHEN MATCHED THEN UPDATE SET w.session_id=:new_id,w.hostname=:host_name,"
+        "w.status='IDLE',w.last_heartbeat=t,w.registered_at=t WHERE w.status='OFFLINE' "
+        "WHEN NOT MATCHED THEN INSERT(worker_id,session_id,hostname,status,last_heartbeat,registered_at) "
+        "VALUES(d.wid,:new_id,:host_name,'IDLE',t,t); "
+        "IF SQL%ROWCOUNT<>1 THEN raise_application_error(-20052,'active'); END IF; END;", b, NULL, fresh.session_id);
     rc = leave(db,rc,true);
     if (rc == LQ_OK) *out = fresh;
     return rc;
@@ -391,7 +450,7 @@ LqStatus db_register_worker(Db *db, const char *id, const char *host, WorkerSess
 LqStatus db_update_heartbeat(Db *db, const WorkerSession *session)
 {
     if (!db || !valid_session(session)) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    LqStatus rc = enter(db, __func__);
     if (rc != LQ_OK) return rc;
     Bind b[] = {SESSION_ARGS(session), END_BINDS};
     rc = execute(db, SESSION_BLOCK
@@ -399,36 +458,41 @@ LqStatus db_update_heartbeat(Db *db, const WorkerSession *session)
         CHECK_ONE
         "IF v_state='BUSY' THEN UPDATE job_attempts SET lease_expires_at=t+NUMTODSINTERVAL(:ttl,'SECOND') "
         "WHERE attempt_id=v_attempt AND status='RUNNING' AND session_id=:sess AND lease_expires_at>t; "
-        CHECK_ONE " END IF; " END_SESSION, b,NULL);
+        CHECK_ONE " END IF; " END_SESSION, b, NULL, NULL);
     return leave(db,rc,true);
 }
 
 LqStatus db_claim_fifo(Db *db, const WorkerSession *session, Job *out)
 {
     if (!db || !out || !valid_session(session)) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    LqStatus rc = enter(db, __func__);
     if (rc != LQ_OK) return rc;
-    char aid[LQ_ID_CAP];
     Job job;
-    rc = generate_id(db,aid);
+    Bind claim_args[] = {SESSION_ARGS(session), END_BINDS};
+    rc = execute(db, SESSION_BLOCK
+        "IF v_state <> 'IDLE' THEN raise_application_error(-20052,'busy'); END IF; "
+        "BEGIN SELECT job_id,attempts+1 INTO v_job,v_number FROM jobs "
+        "WHERE status='PENDING' AND attempts<max_retries+1 "
+        "ORDER BY created_at,job_id FETCH FIRST 1 ROW ONLY; "
+        "EXCEPTION WHEN NO_DATA_FOUND THEN raise_application_error(-20053,'empty'); END; "
+        "UPDATE jobs SET attempts=v_number,status='RUNNING',result=NULL,error_message=NULL,completed_at=NULL "
+        "WHERE job_id=v_job AND status='PENDING' AND attempts=v_number-1 AND attempts<max_retries+1; "
+        CHECK_ONE
+        "INSERT INTO job_attempts(attempt_id,job_id,worker_id,session_id,attempt_number,status,started_at,lease_expires_at) "
+        "VALUES(LOWER(RAWTOHEX(SYS_GUID())),v_job,:wid,:sess,v_number,'RUNNING',t,t+NUMTODSINTERVAL(:ttl,'SECOND')); "
+        CHECK_ONE
+        "UPDATE workers SET status='BUSY' WHERE worker_id=:wid AND session_id=:sess AND status='IDLE'; "
+        CHECK_ONE END_SESSION, claim_args, NULL, NULL);
     if (rc == LQ_OK) {
-        Bind b[] = {SESSION_ARGS(session), TEXT("aid",aid), END_BINDS};
-        rc = execute(db, SESSION_BLOCK
-            "IF v_state <> 'IDLE' THEN raise_application_error(-20052,'busy'); END IF; "
-            "BEGIN SELECT job_id,attempts+1 INTO v_job,v_number FROM jobs "
-            "WHERE status='PENDING' AND attempts<max_retries+1 "
-            "ORDER BY created_at,job_id FETCH FIRST 1 ROW ONLY; "
-            "EXCEPTION WHEN NO_DATA_FOUND THEN raise_application_error(-20053,'empty'); END; "
-            "UPDATE jobs SET attempts=v_number,status='RUNNING',result=NULL,error_message=NULL,completed_at=NULL "
-            "WHERE job_id=v_job AND status='PENDING' AND attempts=v_number-1 AND attempts<max_retries+1; "
-            CHECK_ONE
-            "INSERT INTO job_attempts(attempt_id,job_id,worker_id,session_id,attempt_number,status,started_at,lease_expires_at) "
-            "VALUES(:aid,v_job,:wid,:sess,v_number,'RUNNING',t,t+NUMTODSINTERVAL(:ttl,'SECOND')); "
-            CHECK_ONE
-            "UPDATE workers SET status='BUSY' WHERE worker_id=:wid AND session_id=:sess AND status='IDLE'; "
-            CHECK_ONE END_SESSION, b,NULL);
+        /* The index permits one RUNNING attempt per worker, and this connection
+         * still owns the uncommitted claim. Read it before committing. */
+        Bind job_args[] = {
+            TEXT("wid", session->worker_id), TEXT("sess", session->session_id), END_BINDS
+        };
+        rc = one_job(db, JOB_QUERY
+                     "WHERE a.worker_id=:wid AND a.session_id=:sess AND a.status='RUNNING'",
+                     job_args, &job);
     }
-    if (rc == LQ_OK) rc = one_job(db,aid,true,&job);
     rc = leave(db,rc,true);
     if (rc == LQ_OK) *out = job;
     return rc;
@@ -440,7 +504,7 @@ static LqStatus report(Db *db, const WorkerSession *session, const char *jid,
     if (!db || !valid_session(session) || !fits(jid,LQ_ID_CAP) || !fits(aid,LQ_ID_CAP) ||
         !message || strnlen(message,success ? LQ_RESULT_CAP : LQ_ERROR_CAP) >=
         (success ? LQ_RESULT_CAP : LQ_ERROR_CAP)) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    LqStatus rc = enter(db, success ? "db_complete_job" : "db_fail_job");
     if (rc != LQ_OK) return rc;
     Bind b[] = {SESSION_ARGS(session), TEXT("jid",jid), TEXT("aid",aid),
                 TEXT("msg_text",message), NUM("ok_n",success), END_BINDS};
@@ -461,7 +525,7 @@ static LqStatus report(Db *db, const WorkerSession *session, const char *jid,
         "WHERE job_id=:jid AND status='RUNNING'; "
         CHECK_ONE
         "END IF; UPDATE workers SET status='IDLE' WHERE worker_id=:wid AND session_id=:sess AND status='BUSY'; "
-        CHECK_ONE END_SESSION, b,NULL);
+        CHECK_ONE END_SESSION, b, NULL, NULL);
     return leave(db,rc,true);
 }
 
@@ -532,7 +596,7 @@ static LqStatus recover(Db *db, bool startup, RecoveryStats *out)
     if (!out) return LQ_ERR_INVALID;
     *out = (RecoveryStats){0};
     if (!db) return LQ_ERR_INVALID;
-    LqStatus rc = enter(db);
+    LqStatus rc = enter(db, startup ? "db_recover_on_startup" : "db_recover_expired");
     if (rc != LQ_OK) return rc;
 
     dpiStmt *stmt = NULL;

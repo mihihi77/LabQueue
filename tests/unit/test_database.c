@@ -105,6 +105,14 @@ int main(void)
     EXPECT(scheduler_claim_job(db,&w1,&run),LQ_NO_JOB);
     puts("PASS 2 - registration, conflict, stale session and empty queue");
 
+    /* Fill the byte capacity with JSON containing a UTF-8 character. */
+    const char payload_prefix[] = "{\"seconds\":1,\"note\":\"";
+    const char payload_suffix[] = "\xc3\xa9\"}";
+    size_t prefix_len = sizeof payload_prefix - 1;
+    size_t suffix_offset = sizeof spec.payload - sizeof payload_suffix;
+    memcpy(spec.payload, payload_prefix, prefix_len);
+    memset(spec.payload + prefix_len, 'a', suffix_offset - prefix_len);
+    memcpy(spec.payload + suffix_offset, payload_suffix, sizeof payload_suffix);
     EXPECT(db_submit_job(db,&spec,&a),LQ_OK);
     CHECK(guid(a.job_id) && a.status==JOB_PENDING && !a.attempts);
     EXPECT(db_get_job(db,a.job_id,&current),LQ_OK);
@@ -116,7 +124,8 @@ int main(void)
     CHECK(n==1 && !strcmp(jobs[0].job_id,b.job_id));
     EXPECT(scheduler_claim_job(db,&w1,&run),LQ_OK);
     CHECK(!strcmp(run.job_id,a.job_id) && run.status==JOB_RUNNING &&
-          guid(run.attempt_id) && run.attempts==1);
+          guid(run.attempt_id) && run.attempts==1 &&
+          !strcmp(run.spec.payload,a.spec.payload));
     EXPECT(scheduler_claim_job(db,&w1,&current),LQ_ERR_CONFLICT);
     EXPECT(db_update_heartbeat(db,&w1),LQ_OK);
     EXPECT(db_list_workers(db,0,1,workers,&n),LQ_OK);

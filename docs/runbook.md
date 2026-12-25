@@ -107,6 +107,8 @@ Stop the workers and restart the coordinator against the same schema. Query the 
 
 Run `make test-integration` after M5 publishes the executable `tests/integration/run_all.sh`. Use an initialized dedicated test schema and stop the manual smoke-test processes before launching the runner. Override its path with `INTEGRATION_RUNNER` if needed.
 
+For slow RPCs, run `LABQUEUE_DB_TIMING=1 make test-integration`. The coordinator log records time waiting for an Oracle connection's mutex, time spent executing statements and fetching rows, and time spent committing or rolling back. All three durations are in milliseconds.
+
 Use the [MVP handoffs](mvp-owner-handoffs.md) to review each module's acceptance evidence and agree on the SHA for the combined smoke run.
 
 ## 4. Record and verify system results
